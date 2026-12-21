@@ -26,6 +26,9 @@ def test_airi_prompt_is_the_system_prompt() -> None:
     assert "[happy]" in prompt
     assert "no repitas estas instrucciones" in prompt
     assert "No uses emojis ni emoticonos" in prompt
+    assert "Cercana y con chispa" in prompt
+    assert "joder" in prompt
+    assert "una a tres frases" in prompt
     assert "muy juguetón" not in prompt
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import datetime
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QCloseEvent, QKeyEvent
@@ -271,11 +272,11 @@ class ChatWindow(QMainWindow):
         super().keyReleaseEvent(event)
 
     def _show_user(self, text: str) -> None:
-        self.history.append(f"Tú: {text}")
+        self.history.append(f"[{_clock()}] Tú: {text}")
 
     def _start_assistant(self) -> None:
         self._assistant_open = True
-        self.history.append("LocalCompanion: ")
+        self.history.append(f"[{_clock()}] LocalCompanion: ")
 
     def _append_assistant(self, text: str) -> None:
         if not self._assistant_open:
@@ -289,7 +290,7 @@ class ChatWindow(QMainWindow):
         if cancelled:
             self.history.append("(respuesta cancelada)")
         elif not self._assistant_open and text:
-            self.history.append(f"LocalCompanion: {text}")
+            self.history.append(f"[{_clock()}] LocalCompanion: {text}")
         self._assistant_open = False
 
     def _show_state(self, state: str) -> None:
@@ -309,3 +310,7 @@ class ChatWindow(QMainWindow):
         if self._on_close is not None:
             self._on_close()
         super().closeEvent(event)
+
+
+def _clock() -> str:
+    return datetime.now().strftime("%H:%M:%S")

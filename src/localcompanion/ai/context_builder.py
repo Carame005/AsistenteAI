@@ -8,6 +8,8 @@ from localcompanion.ai.llm_client import ChatMessage
 
 logger = logging.getLogger(__name__)
 
+SPONTANEOUS_MARK = "(Airi mira la pantalla y comenta por su cuenta)"
+
 
 class ContextBuilder:
     """Historial en memoria. La persistencia llega en una fase posterior."""
@@ -27,6 +29,11 @@ class ContextBuilder:
             role,
             len(self._messages),
         )
+
+    def add_spontaneous(self, text: str) -> None:
+        """Guarda un comentario espontáneo como un turno propio, para que no se junte."""
+        self.add("user", SPONTANEOUS_MARK)
+        self.add("assistant", text)
 
     def replace(self, messages: list[ChatMessage]) -> None:
         self._messages = list(messages)

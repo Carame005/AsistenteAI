@@ -40,15 +40,21 @@ def test_provider_skips_old_black_and_disabled_frames(qtbot) -> None:
     analyzer = ScreenAnalyzer.__new__(ScreenAnalyzer)
     analyzer.last_frame = _frame(90)
     analyzer.last_frame_at = time.monotonic() - 120
-    assert _provider(analyzer).latest() is None
+    old = _provider(analyzer)
+    assert old.latest() is None
+    assert old.last_skip_reason == "antigua"
 
     analyzer.last_frame = _frame(0)
     analyzer.last_frame_at = time.monotonic()
-    assert _provider(analyzer).latest() is None
+    black = _provider(analyzer)
+    assert black.latest() is None
+    assert black.last_skip_reason == "negra"
 
     analyzer.last_frame = _frame(90)
     analyzer.last_frame_at = time.monotonic()
-    assert _provider(analyzer, allowed=False).latest() is None
+    disabled = _provider(analyzer, allowed=False)
+    assert disabled.latest() is None
+    assert disabled.last_skip_reason == "desactivada"
     encoded = _provider(analyzer).latest()
     assert encoded is not None
     assert encoded[:2] == b"\xff\xd8"

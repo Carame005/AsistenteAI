@@ -5,7 +5,12 @@ from __future__ import annotations
 import asyncio
 
 from fakes import FakeLLMClient, unavailable
-from localcompanion.ai.conversation_manager import ConversationManager, _spontaneous_instruction
+from localcompanion.ai.context_builder import SPONTANEOUS_MARK
+from localcompanion.ai.conversation_manager import (
+    ConversationManager,
+    _spontaneous_instruction,
+    _support_context,
+)
 from localcompanion.core.config import LLMSettings
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
@@ -111,8 +116,9 @@ async def test_spontaneous_comment_is_not_stored_as_user_message() -> None:
         assert manager.request_spontaneous("COMMENT", "Aplicación: code.exe")
         async with asyncio.timeout(1):
             await done.wait()
-        assert [item.role for item in manager.context.messages] == ["assistant"]
-        assert manager.context.messages[0].content == "Veo el editor"
+        assert [item.role for item in manager.context.messages] == ["user", "assistant"]
+        assert manager.context.messages[0].content == SPONTANEOUS_MARK
+        assert manager.context.messages[1].content == "Veo el editor"
         assert client.last_messages[0].role == "system"
         assert "Iniciativa autónoma" not in client.last_messages[0].content
         assert client.last_messages[-1].role == "user"
@@ -270,7 +276,10 @@ def test_spontaneous_instruction_is_concrete_and_avoids_repeats() -> None:
     assert "No uses emojis." in comment
     assert "solo de apoyo" in comment
     assert "Ese enemigo no me gusta" in comment
+    assert "No empieces como estos comentarios: Ese enemigo." in comment
     assert "Aplicación: isaac.exe" in comment
+    question = _spontaneous_instruction("COMMENT", "sala", ("¿Llegas con esa vida?",))
+    assert "Esta vez no hagas una pregunta." in question
     reaction = _spontaneous_instruction("REACTION", "Aplicación: chrome.exe", ())
     assert "Puedes mencionar brevemente a qué ha cambiado el usuario." in reaction
     assert "No nombres el juego ni la aplicación." not in reaction
@@ -296,6 +305,69 @@ async def test_spontaneous_comment_is_remembered_for_the_next_one() -> None:
             await done.wait()
         assert "Ese enemigo no me gusta" in client.last_messages[-1].content
         assert "No nombres el juego ni la aplicación." in client.last_messages[-1].content
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+def test_repeated_ocr_is_dropped_when_the_image_is_sent() -> None:
+    summary = "Aplicación: isaac.exe | Ventana: Isaac | Texto: Credit Card gratis"
+    assert _support_context(summary, True, "Credit Card gratis") == (
+        "Aplicación: isaac.exe | Ventana: Isaac"
+    )
+    assert _support_context(summary, True, "otra cosa") == summary
+    assert _support_context(summary, False, "Credit Card gratis") == summary
+
+
+async def test_followup_after_comment_sends_image_and_last_remark() -> None:
+    client = FakeLLMClient(["[happy] Ese bicho de la esquina"])
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "sala")
+        async with asyncio.timeout(1):
+            await done.wait()
+        done.clear()
+        client.chunks = ["[happy] El de la esquina, el amarillo"]
+        await bus.publish(UserMessage(source="test", text="Cual?"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert client.seen_images[-1] == (b"jpeg",)
+        system = client.last_messages[0].content
+        assert "Tu último comentario fue: Ese bicho de la esquina" in system
+        assert "Cual?" in client.last_messages[-1].content
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_image_log_records_skip_reason(caplog) -> None:
+    class MissingImage:
+        last_age_ms = None
+        last_skip_reason = "antigua"
+
+        def __call__(self) -> bytes | None:
+            return None
+
+    client = FakeLLMClient(["[happy] Nada"])
+    bus, _state, manager = await _ready(client, screen_image=MissingImage())
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        with caplog.at_level("DEBUG"):
+            assert manager.request_spontaneous("COMMENT", "sala")
+            async with asyncio.timeout(1):
+                await done.wait()
+        assert "imagen=no motivo=antigua" in caplog.text
     finally:
         await manager.close()
         await bus.close()

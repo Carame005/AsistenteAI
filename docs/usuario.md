@@ -38,6 +38,12 @@ La primera vez aparece un asistente. Puedes omitir cualquier paso:
 3. Leer el aviso del micrófono. Sigue apagado hasta que lo actives.
 4. Leer la privacidad. La pantalla y la iniciativa empiezan apagadas.
 
+## Chat
+
+Cada mensaje del chat lleva la hora local entre corchetes, con el mismo reloj que el log. Así puedes comparar cuándo respondiste y cuándo contestó Airi.
+
+Airi habla en un tono coloquial, de colega. El carácter está en `config/AIRI_SYSTEM_PROMPT.MD`.
+
 ## Privacidad
 
 - La observación de pantalla viene desactivada.

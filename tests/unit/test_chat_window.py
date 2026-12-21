@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import BaseEvent, EventType, UserMessage
@@ -44,6 +45,11 @@ async def test_send_publishes_user_message(qtbot) -> None:
         async with asyncio.timeout(1):
             await done.wait()
         assert received == ["hola"]
+        window._show_user("hola")
+        window._start_assistant()
+        text = window.history.toPlainText()
+        assert re.search(r"\[\d{2}:\d{2}:\d{2}\] Tú: hola", text)
+        assert re.search(r"\[\d{2}:\d{2}:\d{2}\] LocalCompanion: ", text)
     finally:
         window.close()
         await bus.close()

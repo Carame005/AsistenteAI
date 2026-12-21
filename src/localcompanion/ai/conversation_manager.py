@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from uuid import uuid4
@@ -42,7 +43,9 @@ _SCREEN_QUESTION = re.compile(
     re.IGNORECASE,
 )
 _IMAGE_NOTE = "La imagen adjunta es la pantalla actual del usuario y puede contener texto parcial."
-_RECENT_SPONTANEOUS = 3
+_RECENT_SPONTANEOUS = 5
+_FOLLOWUP_SECONDS = 120
+_OCR_MARK = " | Texto: "
 
 
 class ConversationManager:
@@ -77,6 +80,10 @@ class ConversationManager:
         self._screen_image = screen_image
         self._vision_available = True
         self._recent_spontaneous: deque[str] = deque(maxlen=_RECENT_SPONTANEOUS)
+        self._last_spontaneous_text = ""
+        self._last_spontaneous_at: float | None = None
+        self._last_ocr = ""
+        self._image_note = _IMAGE_NOTE
         self.screen_summary = ""
 
     def set_screen_image(self, screen_image: Callable[[], bytes | None] | None) -> None:
@@ -226,16 +233,18 @@ class ConversationManager:
                 AIResponseStarted(source="conversation_manager", request_id=request_id)
             )
             extra = self._turn_context("" if spontaneous else text)
+            image = self._image_for_turn(request_id, text, spontaneous=spontaneous)
             final_user = None
             if spontaneous:
+                context = _support_context(text, image is not None, self._last_ocr)
                 final_user = _spontaneous_instruction(
                     kind or "COMMENT",
-                    text,
+                    context,
                     tuple(self._recent_spontaneous),
                 )
-            image = self._image_for_turn(text, spontaneous=spontaneous)
             if image is not None:
-                extra = _IMAGE_NOTE if not extra else f"{extra}\n\n{_IMAGE_NOTE}"
+                self._image_note = self._note_for_turn(spontaneous=spontaneous)
+                extra = self._image_note if not extra else f"{extra}\n\n{self._image_note}"
             params = GenerationParams(
                 model=self._settings.model,
                 temperature=self._settings.temperature,
@@ -251,11 +260,16 @@ class ConversationManager:
             parsed = self._parser.parse("".join(parts))
             finish = getattr(self._client, "last_finish_reason", None)
             if parsed.text:
-                self._context.add("assistant", parsed.text)
+                if spontaneous:
+                    self._context.add_spontaneous(parsed.text)
+                    self._recent_spontaneous.append(parsed.text)
+                    self._last_spontaneous_text = parsed.text
+                    self._last_spontaneous_at = time.monotonic()
+                    self._last_ocr = _ocr_text(text)
+                else:
+                    self._context.add("assistant", parsed.text)
                 if self._memory is not None:
                     self._memory.add_message("assistant", parsed.text)
-                if spontaneous:
-                    self._recent_spontaneous.append(parsed.text)
             else:
                 logger.warning(
                     "Respuesta vacía del LLM request_id=%s finish=%s; no se guarda",
@@ -312,16 +326,60 @@ class ConversationManager:
             if self._state.state is AppState.THINKING:
                 await self._state.set_state(AppState.IDLE, reason="turn_finished")
 
-    def _image_for_turn(self, text: str, *, spontaneous: bool) -> bytes | None:
-        if not self._vision_available or self._screen_image is None:
+    def _image_for_turn(self, request_id: str, text: str, *, spontaneous: bool) -> bytes | None:
+        if not self._wants_image(text, spontaneous=spontaneous):
+            logger.debug("Turno request_id=%s imagen=no motivo=no_pedida", request_id)
             return None
-        if not spontaneous and _SCREEN_QUESTION.search(text) is None:
+        if not self._vision_available or self._screen_image is None:
+            logger.debug("Turno request_id=%s imagen=no motivo=sin_vision", request_id)
             return None
         try:
-            return self._screen_image()
+            image = self._screen_image()
         except Exception:
             logger.debug("No se pudo obtener la imagen de pantalla", exc_info=True)
+            logger.debug("Turno request_id=%s imagen=no motivo=sin_frame", request_id)
             return None
+        age_ms, reason = self._image_status()
+        if image is None:
+            logger.debug(
+                "Turno request_id=%s imagen=no motivo=%s antiguedad_ms=%s",
+                request_id,
+                reason or "sin_frame",
+                age_ms if age_ms is not None else "-",
+            )
+            return None
+        logger.debug(
+            "Turno request_id=%s imagen=si KB=%s antiguedad_ms=%s",
+            request_id,
+            max(1, len(image) // 1024),
+            age_ms if age_ms is not None else "-",
+        )
+        return image
+
+    def _wants_image(self, text: str, *, spontaneous: bool) -> bool:
+        if spontaneous or _SCREEN_QUESTION.search(text) is not None:
+            return True
+        if self._last_spontaneous_at is None:
+            return False
+        return time.monotonic() - self._last_spontaneous_at <= _FOLLOWUP_SECONDS
+
+    def _note_for_turn(self, *, spontaneous: bool) -> str:
+        if spontaneous or not self._last_spontaneous_text:
+            return _IMAGE_NOTE
+        return (
+            f"{_IMAGE_NOTE} Tu último comentario fue: {self._last_spontaneous_text}; "
+            "si el usuario pregunta por él, responde a eso."
+        )
+
+    def _image_status(self) -> tuple[int | None, str | None]:
+        source = self._screen_image
+        age = getattr(source, "last_age_ms", None)
+        reason = getattr(source, "last_skip_reason", None)
+        owner = getattr(source, "__self__", None)
+        if owner is not None:
+            age = getattr(owner, "last_age_ms", age)
+            reason = getattr(owner, "last_skip_reason", reason)
+        return age if isinstance(age, int) else None, reason if isinstance(reason, str) else None
 
     async def _stream_reply(
         self,
@@ -346,10 +404,11 @@ class ConversationManager:
             logger.warning("El servidor rechazó la imagen; se reintenta sin visión en esta sesión")
             self._vision_available = False
             plain_extra = extra
-            if plain_extra == _IMAGE_NOTE:
+            note = self._image_note
+            if plain_extra == note:
                 plain_extra = None
-            elif plain_extra and plain_extra.endswith(f"\n\n{_IMAGE_NOTE}"):
-                plain_extra = plain_extra[: -len(f"\n\n{_IMAGE_NOTE}")]
+            elif plain_extra and plain_extra.endswith(f"\n\n{note}"):
+                plain_extra = plain_extra[: -len(f"\n\n{note}")]
             messages = self._context.build(
                 self._prompts.system_prompt(),
                 plain_extra,
@@ -390,7 +449,7 @@ class ConversationManager:
 
     def _turn_context(self, user_text: str) -> str | None:
         parts: list[str] = []
-        if self.screen_summary:
+        if self.screen_summary and user_text:
             parts.append(
                 "Contexto de pantalla reciente, puede estar desfasado. "
                 "Úsalo solo si ayuda a responder:\n" + self.screen_summary
@@ -409,13 +468,13 @@ def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> 
     """Pide un comentario corto y concreto, distinto de los anteriores."""
     lines = [
         f"Iniciativa autónoma ({kind}).",
-        "Estás viendo la pantalla junto al usuario, como una amiga sentada a su lado, "
+        "Estás viendo la pantalla junto al usuario, como una colega sentada a su lado, "
         "y hablas en voz alta.",
-        "Di una frase, dos como máximo, en español.",
+        "Di una frase, dos como máximo, en español coloquial.",
         "Fíjate en un detalle concreto de la imagen: un enemigo, un objeto, la vida, "
         "la sala o algo raro.",
-        "Reacciona con una opinión, una broma, una duda o una pregunta corta. "
-        "Varía entre esas formas.",
+        "Reacciona con una opinión, una broma o una duda. Una pregunta, como mucho, "
+        "cada tres comentarios.",
         "No describas la pantalla en general.",
         'No empieces con "Parece que" ni con "Veo que".',
         "No desees suerte ni cierres con una despedida.",
@@ -429,6 +488,35 @@ def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> 
     if recent:
         lines.append("Tus últimos comentarios, no repitas sus ideas ni su forma:")
         lines.extend(f"- {item}" for item in recent)
+        openings = [_opening(item) for item in recent]
+        openings = [item for item in openings if item]
+        if openings:
+            lines.append("No empieces como estos comentarios: " + "; ".join(openings) + ".")
+        if _avoid_question(recent):
+            lines.append("Esta vez no hagas una pregunta.")
     lines.append("Contexto observado, solo de apoyo:")
     lines.append(context)
     return "\n".join(lines)
+
+
+def _opening(comment: str) -> str:
+    words = re.findall(r"[\wáéíóúüñÁÉÍÓÚÜÑ]+", comment, flags=re.IGNORECASE)
+    return " ".join(words[:2])
+
+
+def _avoid_question(recent: Sequence[str]) -> bool:
+    window = list(recent[-2:])
+    return any(item.rstrip().endswith("?") for item in window)
+
+
+def _ocr_text(summary: str) -> str:
+    if _OCR_MARK not in summary:
+        return ""
+    return summary.split(_OCR_MARK, 1)[1].strip()
+
+
+def _support_context(summary: str, has_image: bool, previous_ocr: str) -> str:
+    ocr = _ocr_text(summary)
+    if has_image and ocr and ocr == previous_ocr:
+        return summary.split(_OCR_MARK, 1)[0]
+    return summary

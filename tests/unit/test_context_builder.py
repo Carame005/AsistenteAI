@@ -1,6 +1,6 @@
 """Pruebas del constructor de contexto."""
 
-from localcompanion.ai.context_builder import ContextBuilder
+from localcompanion.ai.context_builder import SPONTANEOUS_MARK, ContextBuilder
 
 
 def test_window_keeps_recent_messages_in_order() -> None:
@@ -61,3 +61,17 @@ def test_images_attach_only_to_the_last_user_message() -> None:
     assert built[-1].images == (image,)
     assert all(item.images == () for item in built[:-1])
     assert context.messages[-1].images == ()
+
+
+def test_spontaneous_comments_keep_alternating_without_user_messages() -> None:
+    context = ContextBuilder(recent_message_limit=20)
+    for index in range(6):
+        context.add_spontaneous(f"comentario {index}")
+    built = context.build("sistema", final_user="Iniciativa autónoma.")
+    roles = [item.role for item in built[1:]]
+    assert roles[0] == "user"
+    assert all(left != right for left, right in zip(roles, roles[1:], strict=False))
+    assert built[1].content == SPONTANEOUS_MARK
+    assert "comentario 0" in [item.content for item in built]
+    assert "comentario 5" in [item.content for item in built]
+    assert built[-1].content == "Iniciativa autónoma."

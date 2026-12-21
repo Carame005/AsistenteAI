@@ -57,22 +57,33 @@ class ScreenImageProvider:
         self._max_side = max_side
         self._max_age = max_age_seconds
         self._still_allowed = still_allowed
+        self.last_age_ms: int | None = None
+        self.last_skip_reason: str | None = None
 
     def latest(self) -> bytes | None:
+        self.last_age_ms = None
+        self.last_skip_reason = None
         if not self.enabled or not self._still_allowed():
+            self.last_skip_reason = "desactivada"
             return None
         frame = self._analyzer.last_frame
         captured_at = self._analyzer.last_frame_at
         if frame is None or captured_at is None:
+            self.last_skip_reason = "sin_frame"
             return None
-        if time.monotonic() - captured_at > self._max_age:
+        age = time.monotonic() - captured_at
+        self.last_age_ms = int(age * 1000)
+        if age > self._max_age:
+            self.last_skip_reason = "antigua"
             logger.debug("Captura demasiado antigua para la visión")
             return None
         if float(np.mean(frame[:, :, :3])) < _BLACK_MEAN:
+            self.last_skip_reason = "negra"
             logger.debug("Captura casi negra; no se envía imagen")
             return None
         try:
             return encode_jpeg(frame, self._max_side)
         except Exception:
+            self.last_skip_reason = "sin_frame"
             logger.debug("No se pudo preparar la imagen de pantalla", exc_info=True)
             return None
