@@ -153,7 +153,7 @@ async def test_continuous_mode_sends_after_silence() -> None:
                 break
             await asyncio.sleep(0.05)
         assert listener.capturing
-        listener._on_audio(np.ones((1600, 1), dtype=np.float32), 1600, None, None)
+        listener._on_audio(np.ones((16000, 1), dtype=np.float32), 16000, None, None)
         async with asyncio.timeout(2):
             await done.wait()
         assert messages == ["qué tal"]
@@ -267,6 +267,95 @@ async def test_stt_failure_returns_to_idle() -> None:
         await manager.press()
         listener._on_audio(np.ones((80, 1), dtype=np.float32), 80, None, None)
         await manager.release()
+        assert state.state is AppState.IDLE
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def _continuous_manager(stt: FakeSTT, *, samples: int):
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    opened: list[FakeStream] = []
+    listener = _listener(True, opened)
+    manager = SpeechInputManager(
+        bus,
+        state,
+        listener,
+        FakeVAD(complete=True),  # type: ignore[arg-type]
+        stt,
+        voice=None,
+        review_before_send=True,
+        interrupt_tts=True,
+        listen_mode="continuous",
+        silence_seconds=1.5,
+        min_speech_seconds=0.5,
+    )
+    messages: list[str] = []
+
+    async def on_message(event: BaseEvent) -> None:
+        assert isinstance(event, UserMessage)
+        messages.append(event.text)
+
+    bus.subscribe(EventType.USER_MESSAGE, on_message)
+    await manager.set_enabled(True)
+    for _ in range(20):
+        if listener.capturing:
+            break
+        await asyncio.sleep(0.05)
+    assert listener.capturing
+    listener._on_audio(np.ones((samples, 1), dtype=np.float32), samples, None, None)
+    return bus, manager, stt, messages
+
+
+async def test_continuous_short_audio_is_not_sent() -> None:
+    stt = FakeSTT("hola")
+    bus, manager, stt, messages = await _continuous_manager(stt, samples=1600)
+    try:
+        await asyncio.sleep(0.8)
+        await bus._queue.join()
+        assert stt.calls == 0
+        assert messages == []
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_continuous_empty_transcript_is_not_sent() -> None:
+    stt = FakeSTT("")
+    bus, manager, stt, messages = await _continuous_manager(stt, samples=16000)
+    try:
+        for _ in range(40):
+            if stt.calls:
+                break
+            await asyncio.sleep(0.05)
+        await bus._queue.join()
+        assert stt.calls == 1
+        assert messages == []
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_push_to_talk_empty_transcript_keeps_idle() -> None:
+    bus, state, manager, listener, _opened, stt = await _manager(review=False)
+    stt.text = ""
+    messages: list[str] = []
+
+    async def on_message(event: BaseEvent) -> None:
+        assert isinstance(event, UserMessage)
+        messages.append(event.text)
+
+    bus.subscribe(EventType.USER_MESSAGE, on_message)
+    try:
+        await manager.press()
+        listener._on_audio(np.ones((160, 1), dtype=np.float32), 160, None, None)
+        await manager.release()
+        await bus._queue.join()
+        assert stt.calls == 1
+        assert messages == []
         assert state.state is AppState.IDLE
     finally:
         await manager.close()

@@ -220,7 +220,7 @@ async def test_spontaneous_turn_sends_screen_image() -> None:
         await bus.close()
 
 
-async def test_user_turn_sends_image_only_when_asking_about_screen() -> None:
+async def test_user_turn_sends_screen_image() -> None:
     client = FakeLLMClient(["[happy] Un menú"])
     bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
     done = asyncio.Event()
@@ -233,12 +233,58 @@ async def test_user_turn_sends_image_only_when_asking_about_screen() -> None:
         await bus.publish(UserMessage(source="test", text="hola"))
         async with asyncio.timeout(1):
             await done.wait()
-        assert client.seen_images == [()]
-        done.clear()
-        await bus.publish(UserMessage(source="test", text="¿qué ves en la pantalla?"))
+        assert client.seen_images == [(b"jpeg",)]
+        assert "reaccionando al juego" not in client.last_messages[0].content
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_spoken_turn_notes_game_exclamations() -> None:
+    client = FakeLLMClient(["[happy] Ese ítem es una mierda"])
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="speech_input", text="vaya puta mierda de ítem"))
         async with asyncio.timeout(1):
             await done.wait()
-        assert client.seen_images[-1] == (b"jpeg",)
+        assert client.seen_images == [(b"jpeg",)]
+        system = client.last_messages[0].content
+        assert "reaccionando al juego" in system
+        assert "sin preguntarle qué le pasa ni a qué juega" in system
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_observation_off_logs_desactivada(caplog) -> None:
+    class OffImage:
+        last_age_ms = None
+        last_skip_reason = "desactivada"
+
+        def __call__(self) -> bytes | None:
+            return None
+
+    client = FakeLLMClient(["[happy] Dime"])
+    bus, _state, manager = await _ready(client, screen_image=OffImage())
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        with caplog.at_level("DEBUG"):
+            await bus.publish(UserMessage(source="test", text="hola"))
+            async with asyncio.timeout(1):
+                await done.wait()
+        assert "imagen=no motivo=desactivada" in caplog.text
+        assert client.seen_images == [()]
     finally:
         await manager.close()
         await bus.close()

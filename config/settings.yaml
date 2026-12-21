@@ -32,14 +32,16 @@ voice:
 
 stt:
   enabled: false
-  model: small
+  model: large-v3-turbo
   device: cpu
   compute_type: int8
   language: es
   models_dir: models/stt
   input_device: null
   listen_mode: push_to_talk
-  silence_seconds: 2.0
+  silence_seconds: 1.5
+  min_speech_seconds: 0.5
+  initial_prompt: "Conversación coloquial en español de España mientras juega a videojuegos, con tacos y expresiones."
   max_record_seconds: 30
   review_before_send: true
   interrupt_tts: true

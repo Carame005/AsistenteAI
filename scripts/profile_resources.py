@@ -123,6 +123,7 @@ async def _stt_latency() -> dict[str, object]:
         compute_type=settings.stt.compute_type,
         language=settings.stt.language,
         models_dir=models_dir,
+        initial_prompt=settings.stt.initial_prompt,
     )
     audio = np.zeros(16000, dtype=np.float32)
     started = time.perf_counter()

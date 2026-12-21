@@ -59,14 +59,19 @@ class VoiceSettings(_Section):
 
 class STTSettings(_Section):
     enabled: bool = False
-    model: str = "small"
+    model: str = "large-v3-turbo"
     device: str = "cpu"
     compute_type: str = "int8"
     language: str = "es"
     models_dir: Path = Path("models/stt")
     input_device: int | None = None
     listen_mode: str = "push_to_talk"
-    silence_seconds: float = Field(default=2.0, gt=0)
+    silence_seconds: float = Field(default=1.5, gt=0)
+    min_speech_seconds: float = Field(default=0.5, gt=0)
+    initial_prompt: str = (
+        "Conversación coloquial en español de España mientras juega a videojuegos, "
+        "con tacos y expresiones."
+    )
     max_record_seconds: float = Field(default=30, gt=0)
     review_before_send: bool = True
     interrupt_tts: bool = True

@@ -227,6 +227,7 @@ class Application:
                 compute_type=self.settings.stt.compute_type,
                 language=self.settings.stt.language,
                 models_dir=self.settings.stt.models_dir,
+                initial_prompt=self.settings.stt.initial_prompt,
             )
             self.speech = SpeechInputManager(
                 self.bus,
@@ -239,6 +240,7 @@ class Application:
                 interrupt_tts=self.settings.stt.interrupt_tts,
                 listen_mode=self.settings.stt.listen_mode,
                 silence_seconds=self.settings.stt.silence_seconds,
+                min_speech_seconds=self.settings.stt.min_speech_seconds,
                 cancel_response=self.conversation.cancel,
             )
         except Exception:

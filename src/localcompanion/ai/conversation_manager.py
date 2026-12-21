@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from uuid import uuid4
@@ -38,13 +37,13 @@ from localcompanion.core.state_manager import AppState, StateManager
 
 logger = logging.getLogger(__name__)
 
-_SCREEN_QUESTION = re.compile(
-    r"pantalla|ves|mira|juego|esto|qué pasa|que pasa|qué hago|que hago",
-    re.IGNORECASE,
-)
 _IMAGE_NOTE = "La imagen adjunta es la pantalla actual del usuario y puede contener texto parcial."
+_SPOKEN_NOTE = (
+    "El usuario está jugando y habla en voz alta; puede estar reaccionando al juego "
+    "y no hablarte a ti. Si es una exclamación sobre lo que pasa, reacciona a la "
+    "pantalla en una frase, sin preguntarle qué le pasa ni a qué juega."
+)
 _RECENT_SPONTANEOUS = 5
-_FOLLOWUP_SECONDS = 120
 _OCR_MARK = " | Texto: "
 
 
@@ -81,7 +80,7 @@ class ConversationManager:
         self._vision_available = True
         self._recent_spontaneous: deque[str] = deque(maxlen=_RECENT_SPONTANEOUS)
         self._last_spontaneous_text = ""
-        self._last_spontaneous_at: float | None = None
+        self._pending_spoken = False
         self._last_ocr = ""
         self._image_note = _IMAGE_NOTE
         self.screen_summary = ""
@@ -135,7 +134,10 @@ class ConversationManager:
             return
         text = self._pending_text
         logger.info("Reintentando el mensaje pendiente")
-        self._task = asyncio.create_task(self._run_turn(text, add_user=False), name="conversation")
+        self._task = asyncio.create_task(
+            self._run_turn(text, add_user=False, spoken=self._pending_spoken),
+            name="conversation",
+        )
 
     async def check_health(self) -> None:
         health = await self._client.health_check()
@@ -208,7 +210,12 @@ class ConversationManager:
                 return
         logger.debug("Turno de usuario recibido texto=%s", private(text))
         self._spontaneous = False
-        self._task = asyncio.create_task(self._run_turn(text, add_user=True), name="conversation")
+        spoken = event.source == "speech_input"
+        self._pending_spoken = spoken
+        self._task = asyncio.create_task(
+            self._run_turn(text, add_user=True, spoken=spoken),
+            name="conversation",
+        )
 
     async def _run_turn(
         self,
@@ -217,6 +224,7 @@ class ConversationManager:
         add_user: bool,
         spontaneous: bool = False,
         kind: str = "",
+        spoken: bool = False,
     ) -> None:
         request_id = uuid4().hex
         if add_user:
@@ -233,7 +241,9 @@ class ConversationManager:
                 AIResponseStarted(source="conversation_manager", request_id=request_id)
             )
             extra = self._turn_context("" if spontaneous else text)
-            image = self._image_for_turn(request_id, text, spontaneous=spontaneous)
+            if spoken and not spontaneous:
+                extra = _SPOKEN_NOTE if not extra else f"{extra}\n\n{_SPOKEN_NOTE}"
+            image = self._image_for_turn(request_id)
             final_user = None
             if spontaneous:
                 context = _support_context(text, image is not None, self._last_ocr)
@@ -264,7 +274,6 @@ class ConversationManager:
                     self._context.add_spontaneous(parsed.text)
                     self._recent_spontaneous.append(parsed.text)
                     self._last_spontaneous_text = parsed.text
-                    self._last_spontaneous_at = time.monotonic()
                     self._last_ocr = _ocr_text(text)
                 else:
                     self._context.add("assistant", parsed.text)
@@ -278,6 +287,7 @@ class ConversationManager:
                 )
             if not spontaneous:
                 self._pending_text = None
+                self._pending_spoken = False
             await self._bus.publish(
                 AIResponseCompleted(
                     source="conversation_manager",
@@ -326,10 +336,7 @@ class ConversationManager:
             if self._state.state is AppState.THINKING:
                 await self._state.set_state(AppState.IDLE, reason="turn_finished")
 
-    def _image_for_turn(self, request_id: str, text: str, *, spontaneous: bool) -> bytes | None:
-        if not self._wants_image(text, spontaneous=spontaneous):
-            logger.debug("Turno request_id=%s imagen=no motivo=no_pedida", request_id)
-            return None
+    def _image_for_turn(self, request_id: str) -> bytes | None:
         if not self._vision_available or self._screen_image is None:
             logger.debug("Turno request_id=%s imagen=no motivo=sin_vision", request_id)
             return None
@@ -355,13 +362,6 @@ class ConversationManager:
             age_ms if age_ms is not None else "-",
         )
         return image
-
-    def _wants_image(self, text: str, *, spontaneous: bool) -> bool:
-        if spontaneous or _SCREEN_QUESTION.search(text) is not None:
-            return True
-        if self._last_spontaneous_at is None:
-            return False
-        return time.monotonic() - self._last_spontaneous_at <= _FOLLOWUP_SECONDS
 
     def _note_for_turn(self, *, spontaneous: bool) -> str:
         if spontaneous or not self._last_spontaneous_text:

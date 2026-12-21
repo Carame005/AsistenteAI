@@ -37,7 +37,8 @@ class SpeechInputManager:
         review_before_send: bool,
         interrupt_tts: bool,
         listen_mode: str,
-        silence_seconds: float = 2.0,
+        silence_seconds: float = 1.5,
+        min_speech_seconds: float = 0.5,
         on_review: ReviewCallback | None = None,
         cancel_response: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
@@ -51,6 +52,7 @@ class SpeechInputManager:
         self.interrupt_tts = interrupt_tts
         self.listen_mode = listen_mode
         self.silence_seconds = silence_seconds
+        self.min_speech_seconds = min_speech_seconds
         self._on_review = on_review
         self._cancel_response = cancel_response
         self._continuous_task: asyncio.Task[None] | None = None
@@ -163,6 +165,9 @@ class SpeechInputManager:
                         self._listener.keep_tail(6400)
                     continue
                 self._listener.stop()
+                if len(spoken) / 16000 < self.min_speech_seconds:
+                    logger.debug("Voz demasiado corta; se descarta")
+                    continue
                 await self._handle_audio(spoken, already_trimmed=True, send=True)
         except asyncio.CancelledError:
             logger.debug("Escucha continua detenida")
@@ -186,6 +191,7 @@ class SpeechInputManager:
             result = await self._stt.transcribe(speech)
             text = result.text.strip()
             if not text:
+                logger.debug("Transcripción vacía; se descarta")
                 await self._return_idle("empty_transcript")
                 return
             logger.debug("Voz transcrita texto=%s", private(text))

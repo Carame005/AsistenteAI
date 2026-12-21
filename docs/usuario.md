@@ -60,11 +60,11 @@ Para tiny-voca-es, instala eSpeak NG 1.52.0 y deja `espeak-ng` en el PATH (`espe
 
 ## Micrófono
 
-El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. «Escucha continua» deja el micrófono abierto: cuando dejas de hablar unos 2 segundos, lo que dijiste se envía solo. Mientras Airi responde, deja de escuchar para no pillarse a sí misma. La primera activación descarga el modelo a `models/stt`. En el modo de pulsar, si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
+El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. «Escucha continua» deja el micrófono abierto: cuando dejas de hablar unos 1,5 segundos, lo que dijiste se envía solo. Un ruido muy corto, una tos o un bostezo no se envían. Mientras Airi responde, deja de escuchar para no pillarse a sí misma. La primera activación descarga el modelo `large-v3-turbo` a `models/stt`, unos 800 MB. Si la transcripción va lenta, cambia `stt.model` a `small` en `config/settings.yaml`. En el modo de pulsar, si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
 
 ## Pantalla
 
-«Observar pantalla» activa la captura periódica. Un cambio pequeño no dispara el análisis, salvo cuando han pasado `perception.force_analysis_seconds` en `config/settings.yaml` (60 por defecto; 0 lo desactiva). Cada captura actualiza la imagen que puede enviarse al modelo. El resumen usa la ventana activa y el OCR de Windows. En los comentarios espontáneos, y cuando preguntas por la pantalla, también se envía una captura reducida al servidor local. La imagen no sale del equipo y no se guarda. Las ventanas de LocalCompanion se tapan antes de enviarla.
+«Observar pantalla» activa la captura periódica. Un cambio pequeño no dispara el análisis, salvo cuando han pasado `perception.force_analysis_seconds` en `config/settings.yaml` (60 por defecto; 0 lo desactiva). Cada captura actualiza la imagen que puede enviarse al modelo. El resumen usa la ventana activa y el OCR de Windows. En los comentarios espontáneos y en cada mensaje tuyo, también se envía una captura reducida al servidor local. Si hablas en voz alta mientras juegas, Airi trata las exclamaciones como reacciones a lo que está pasando. La imagen no sale del equipo y no se guarda. Las ventanas de LocalCompanion se tapan antes de enviarla.
 
 Para ver el avatar encima de un juego, pon el juego en ventana sin bordes. La pantalla completa exclusiva no deja ver otras ventanas encima, y la captura de ese modo suele salir en negro.
 
@@ -82,6 +82,7 @@ Memoria muestra los recuerdos. Puedes añadirlos, corregirlos, borrarlos o desac
 - Respuestas vacías o Airi callada: reinicia el servidor del modelo para que arranque con `--reasoning off`. Si `config/settings.yaml` conserva esperas antiguas, los valores nuevos de la sección Pantalla e Iniciativa no se aplican solos.
 - Sin voz: instala una voz y quita Silencio. El chat de texto sigue disponible.
 - Sin micrófono: revisa el dispositivo de entrada y que Windows permita el micrófono.
+- La transcripción tarda o entiende mal: la primera activación baja `large-v3-turbo`. Si el equipo va justo, pon `stt.model: small` en `config/settings.yaml` y vuelve a abrir la aplicación.
 - OCR vacío: instala el idioma español de OCR en Windows. El resumen conserva la aplicación y el título.
 - Configuración dañada: el archivo se aparta como `.bak` y se usan valores por defecto. La ventana lo avisa.
 - La base está ocupada: cierra otras copias de la aplicación y vuelve a abrirla. Las conversaciones normales no deberían perderse.
