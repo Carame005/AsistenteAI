@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -13,7 +14,13 @@ from localcompanion.core.events import ApplicationChanged, ScreenChanged
 from localcompanion.perception.change_detector import ChangeDetector
 from localcompanion.perception.screen_analyzer import ScreenAnalyzer
 from localcompanion.perception.screen_capture import ScreenCapture
-from localcompanion.perception.window_info import WindowInfo, WindowReader, is_excluded
+from localcompanion.perception.window_info import (
+    Rect,
+    WindowInfo,
+    WindowReader,
+    is_excluded,
+    own_window_rects,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +44,7 @@ class ScreenWatcher:
         save_screenshots: bool,
         is_paused: Callable[[], bool],
         screenshot_dir: Path = SCREENSHOT_DIR,
+        own_rects: Callable[[], list[Rect]] | None = None,
     ) -> None:
         self._bus = bus
         self._capture = capture
@@ -50,6 +58,7 @@ class ScreenWatcher:
         self._is_paused = is_paused
         self._screenshot_dir = screenshot_dir
         self._last_window: WindowInfo | None = None
+        self._own_rects = own_rects or own_window_rects
         self.captures = 0
 
     def still_allowed(self) -> bool:
@@ -60,10 +69,14 @@ class ScreenWatcher:
             logger.debug("Observación omitida: apagada o en pausa")
             return
         window = self._windows.read()
+        if window.pid and window.pid == os.getpid():
+            logger.debug("Ventana propia en primer plano; no se captura")
+            return
         if is_excluded(window, self.excluded_applications):
             logger.debug("Ventana excluida; no se captura")
             return
-        frame = self._capture.capture()
+        frame = np.array(self._capture.capture(), copy=True)
+        mask_regions(frame, self._own_rects(), getattr(self._capture, "origin", (0, 0)))
         self.captures += 1
         if self.save_screenshots:
             _save_bgra(frame, self._screenshot_dir, self.captures)
@@ -94,6 +107,23 @@ class ScreenWatcher:
             if path.is_file():
                 path.unlink()
         logger.info("Capturas de depuración borradas")
+
+
+def mask_regions(
+    frame: np.ndarray,
+    rects: list[Rect],
+    origin: tuple[int, int],
+) -> None:
+    """Pinta de negro las ventanas propias, recortadas al frame capturado."""
+    height, width = frame.shape[:2]
+    origin_x, origin_y = origin
+    for left, top, right, bottom in rects:
+        x0 = max(0, left - origin_x)
+        y0 = max(0, top - origin_y)
+        x1 = min(width, right - origin_x)
+        y1 = min(height, bottom - origin_y)
+        if x0 < x1 and y0 < y1:
+            frame[y0:y1, x0:x1] = 0
 
 
 def _save_bgra(frame: np.ndarray, folder: Path, index: int) -> None:

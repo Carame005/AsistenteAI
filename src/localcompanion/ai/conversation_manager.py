@@ -149,7 +149,11 @@ class ConversationManager:
         from localcompanion.ai.llm_client import ChatMessage
 
         self._context.replace(
-            [ChatMessage(role=role, content=content) for role, content in messages]
+            [
+                ChatMessage(role=role, content=content)
+                for role, content in messages
+                if content.strip()
+            ]
         )
 
     async def _on_screen(self, event: BaseEvent) -> None:
@@ -199,15 +203,19 @@ class ConversationManager:
                 AIResponseStarted(source="conversation_manager", request_id=request_id)
             )
             extra = self._turn_context("" if spontaneous else text)
+            final_user = None
             if spontaneous:
-                instruction = (
+                final_user = (
                     f"Iniciativa autónoma ({kind or 'COMMENT'}). "
                     "Haz un comentario corto en español sobre lo que ve el usuario. "
                     "No des órdenes ni inventes acciones.\n"
                     f"Contexto observado:\n{text}"
                 )
-                extra = instruction if not extra else f"{instruction}\n\n{extra}"
-            messages = self._context.build(self._prompts.system_prompt(), extra)
+            messages = self._context.build(
+                self._prompts.system_prompt(),
+                extra,
+                final_user=final_user,
+            )
             params = GenerationParams(
                 model=self._settings.model,
                 temperature=self._settings.temperature,
@@ -238,9 +246,16 @@ class ConversationManager:
                 )
             parsed = self._parser.parse("".join(parts))
             finish = getattr(self._client, "last_finish_reason", None)
-            self._context.add("assistant", parsed.text)
-            if self._memory is not None:
-                self._memory.add_message("assistant", parsed.text)
+            if parsed.text:
+                self._context.add("assistant", parsed.text)
+                if self._memory is not None:
+                    self._memory.add_message("assistant", parsed.text)
+            else:
+                logger.warning(
+                    "Respuesta vacía del LLM request_id=%s finish=%s; no se guarda",
+                    request_id,
+                    finish,
+                )
             if not spontaneous:
                 self._pending_text = None
             await self._bus.publish(

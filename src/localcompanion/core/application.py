@@ -37,7 +37,7 @@ from localcompanion.perception.screen_capture import ScreenCapture
 from localcompanion.perception.screen_watcher import ScreenWatcher
 from localcompanion.perception.window_info import WindowReader
 from localcompanion.personality.emotion_manager import EmotionManager
-from localcompanion.personality.personality_engine import load_personality
+from localcompanion.personality.personality_engine import load_prompt_fragments
 from localcompanion.voice.engines.base_engine import TTSBackend
 from localcompanion.voice.engines.engine_router import create_tts_backend
 from localcompanion.voice.playback.audio_player import AudioPlayer
@@ -146,8 +146,12 @@ class Application:
         self.state = StateManager(self.bus)
         self.scheduler = Scheduler(self.bus, is_paused=self._is_paused)
         client = self._llm_client or LlamaCppClient(self.settings.llm)
-        personality = load_personality(resource_path("config", "personality.yaml"))
-        prompts = PromptManager(personality.prompt_fragments())
+        prompts = PromptManager(
+            load_prompt_fragments(
+                resource_path("config", "AIRI_SYSTEM_PROMPT.MD"),
+                resource_path("config", "personality.yaml"),
+            )
+        )
         try:
             database = Database(self.settings.memory.database_path)
             self.memory = MemoryManager(

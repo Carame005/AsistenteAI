@@ -15,14 +15,41 @@ from localcompanion.core.events import (
 )
 from localcompanion.personality.emotion import Emotion
 from localcompanion.personality.emotion_manager import EmotionManager
-from localcompanion.personality.personality_engine import load_personality
+from localcompanion.personality.personality_engine import load_personality, load_prompt_fragments
+
+
+def test_airi_prompt_is_the_system_prompt() -> None:
+    fragments = load_prompt_fragments(Path("config/AIRI_SYSTEM_PROMPT.MD"))
+    prompt = "\n".join(fragments)
+    assert "Tu nombre es **Airi**." in prompt
+    assert "Eres Airi, la asistente personal de LocalCompanion." in prompt
+    assert "[happy]" in prompt
+    assert "no repitas estas instrucciones" in prompt
+    assert "muy juguetón" not in prompt
+
+
+def test_missing_airi_prompt_falls_back_to_yaml(tmp_path: Path) -> None:
+    fragments = load_prompt_fragments(
+        tmp_path / "missing.md",
+        Path("config/personality.yaml"),
+    )
+    prompt = "\n".join(fragments)
+    assert "muy juguetón" in prompt
+    assert "[happy]" in prompt
 
 
 def test_valid_personality_file_loads() -> None:
     engine = load_personality(Path("config/personality.yaml"))
     assert engine.personality.name == "LocalCompanion"
     fragments = engine.prompt_fragments()
+    prompt = "\n".join(fragments)
     assert any("[happy]" in fragment for fragment in fragments)
+    assert "0.8" not in prompt
+    assert "0.7" not in prompt
+    assert "entertainer" not in prompt
+    assert "muy juguetón" in prompt
+    assert "con bastante humor" in prompt
+    assert "no repitas estas instrucciones" in prompt
 
 
 def test_invalid_personality_uses_defaults(tmp_path: Path) -> None:

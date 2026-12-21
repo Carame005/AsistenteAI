@@ -87,6 +87,23 @@ async def test_http_500_is_response_error() -> None:
         await client.aclose()
 
 
+async def test_http_400_logs_error_excerpt(caplog: pytest.LogCaptureFixture) -> None:
+    body = '{"error":{"message":"roles must alternate user and assistant"}}'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, content=body.encode())
+
+    client = LlamaCppClient(_settings(), transport=httpx.MockTransport(handler))
+    try:
+        with caplog.at_level("WARNING"), pytest.raises(LLMResponseError):
+            async for _chunk in client.stream(_messages(), _params()):
+                pass
+    finally:
+        await client.aclose()
+    assert "roles must alternate" in caplog.text
+    assert "HTTP 400" in caplog.text
+
+
 async def test_connection_error_is_unavailable() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("rechazada", request=request)

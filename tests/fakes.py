@@ -31,6 +31,7 @@ class FakeLLMClient(LLMClient):
         self.calls = 0
         self.last_finish_reason = "stop"
         self.started = asyncio.Event()
+        self.last_messages: list[ChatMessage] = []
 
     async def health_check(self) -> LLMHealth:
         if self.available:
@@ -46,6 +47,7 @@ class FakeLLMClient(LLMClient):
         self, messages: Sequence[ChatMessage], params: GenerationParams
     ) -> AsyncIterator[str]:
         self.calls += 1
+        self.last_messages = list(messages)
         self.started.set()
         if self.error is not None:
             raise self.error

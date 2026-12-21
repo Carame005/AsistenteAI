@@ -47,7 +47,7 @@ uv run ruff format --check .
 
 ## Configuración
 
-`config/settings.yaml` y `config/personality.yaml`. Si un archivo falta o una sección no es válida, la aplicación avisa en el log y usa valores por defecto seguros. Un archivo ilegible se aparta como `.bak`. La voz activa, la velocidad, el volumen y el silencio elegidos en la aplicación se guardan en `data/voice_state.json`. La observación y sus exclusiones se guardan en `data/perception_state.json`. La iniciativa elegida en la ventana se guarda en `data/behavior_state.json`. Los mensajes y recuerdos viven en `data/localcompanion.sqlite3`. Las copias quedan en `data/backups`.
+`config/settings.yaml` y `config/AIRI_SYSTEM_PROMPT.MD`. El prompt de personalidad es ese archivo. Si falta, se usa `config/personality.yaml`. Si un archivo de configuración falta o una sección no es válida, la aplicación avisa en el log y usa valores por defecto seguros. Un archivo ilegible se aparta como `.bak`. La voz activa, la velocidad, el volumen y el silencio elegidos en la aplicación se guardan en `data/voice_state.json`. La observación y sus exclusiones se guardan en `data/perception_state.json`. La iniciativa elegida en la ventana se guarda en `data/behavior_state.json`. Los mensajes y recuerdos viven en `data/localcompanion.sqlite3`. Las copias quedan en `data/backups`.
 
 ## Carpeta ejecutable
 

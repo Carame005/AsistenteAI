@@ -192,7 +192,8 @@ def espeak_executable():
 
 
 def espeak_version():
-    return subprocess.run([espeak_executable(), "--version"], capture_output=True, text=True, check=True, timeout=10).stdout.strip()
+    # encoding utf-8: en Windows text=True usa la página de códigos local y eSpeak habla UTF-8.
+    return subprocess.run([espeak_executable(), "--version"], capture_output=True, encoding="utf-8", check=True, timeout=10).stdout.strip()
 
 
 def espeak_words(piece):
@@ -203,7 +204,7 @@ def espeak_words(piece):
     """
     result = subprocess.run(
         [espeak_executable(), "-q", "--ipa", "--sep=" + SEPARATOR, "-v", ESPEAK_VOICE, "--stdin"],
-        input=piece.rstrip("\n") + "\n", text=True, capture_output=True, check=True, timeout=30)
+        input=piece.rstrip("\n") + "\n", encoding="utf-8", capture_output=True, check=True, timeout=30)
     return languages.apply_accent(parse_espeak(result.stdout))
 
 

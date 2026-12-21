@@ -32,14 +32,44 @@ class ContextBuilder:
         self._messages = list(messages)
         logger.debug("Contexto restaurado; mensajes=%s", len(self._messages))
 
-    def build(self, system_prompt: str, extra: str | None = None) -> list[ChatMessage]:
-        window = self._messages[-self._limit :]
+    def build(
+        self,
+        system_prompt: str,
+        extra: str | None = None,
+        *,
+        final_user: str | None = None,
+    ) -> list[ChatMessage]:
+        window = list(self._messages[-self._limit :])
+        if final_user and final_user.strip():
+            window.append(ChatMessage(role="user", content=final_user.strip()))
         prompt = system_prompt if not extra else f"{system_prompt}\n\n{extra}"
-        built = [ChatMessage(role="system", content=prompt), *window]
+        built = [ChatMessage(role="system", content=prompt), *_normalize(window)]
         logger.debug(
             "Contexto construido: sistema + %s mensajes (límite=%s, historial=%s)",
-            len(window),
+            len(built) - 1,
             self._limit,
             len(self._messages),
         )
         return built
+
+
+def _normalize(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """Deja un historial que Gemma puede leer: sin vacíos, empieza en user y alterna."""
+    cleaned = [
+        ChatMessage(role=item.role, content=item.content.strip())
+        for item in messages
+        if item.content.strip() and item.role in {"user", "assistant"}
+    ]
+    while cleaned and cleaned[0].role == "assistant":
+        cleaned.pop(0)
+    merged: list[ChatMessage] = []
+    for item in cleaned:
+        if merged and merged[-1].role == item.role:
+            previous = merged[-1]
+            merged[-1] = ChatMessage(
+                role=previous.role,
+                content=f"{previous.content}\n\n{item.content}",
+            )
+        else:
+            merged.append(item)
+    return merged

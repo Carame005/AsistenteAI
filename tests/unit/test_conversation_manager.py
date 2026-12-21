@@ -112,6 +112,11 @@ async def test_spontaneous_comment_is_not_stored_as_user_message() -> None:
             await done.wait()
         assert [item.role for item in manager.context.messages] == ["assistant"]
         assert manager.context.messages[0].content == "Veo el editor"
+        assert client.last_messages[0].role == "system"
+        assert "Iniciativa autónoma" not in client.last_messages[0].content
+        assert client.last_messages[-1].role == "user"
+        assert "Contexto observado:" in client.last_messages[-1].content
+        assert "Aplicación: code.exe" in client.last_messages[-1].content
         assert state.state is AppState.IDLE
     finally:
         await manager.close()
@@ -166,3 +171,35 @@ async def test_cancel_stops_stream() -> None:
     finally:
         await manager.close()
         await bus.close()
+
+
+async def test_empty_response_is_not_stored() -> None:
+    client = FakeLLMClient(["[happy]"])
+    bus, _state, manager = await _ready(client)
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="test", text="hola"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert [item.role for item in manager.context.messages] == ["user"]
+        assert manager.context.messages[0].content == "hola"
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+def test_restore_messages_skips_empty() -> None:
+    manager = ConversationManager(
+        EventBus(),
+        StateManager(EventBus()),
+        FakeLLMClient(),
+        LLMSettings(),
+        recent_message_limit=20,
+    )
+    manager.restore_messages([("user", "hola"), ("assistant", "  "), ("assistant", "hey")])
+    assert [item.content for item in manager.context.messages] == ["hola", "hey"]

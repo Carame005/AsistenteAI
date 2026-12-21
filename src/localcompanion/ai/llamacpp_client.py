@@ -90,6 +90,7 @@ class LlamaCppClient(LLMClient):
         except httpx.HTTPError as exc:
             raise LLMUnavailable("No se pudo conectar con el servidor LLM") from exc
         if response.status_code >= 400:
+            _log_error_body(response.status_code, response.text)
             raise LLMResponseError(f"El servidor LLM respondió HTTP {response.status_code}")
         try:
             body = response.json()
@@ -127,7 +128,8 @@ class LlamaCppClient(LLMClient):
                 "POST", "/v1/chat/completions", json=payload
             ) as response:
                 if response.status_code >= 400:
-                    await response.aread()
+                    body = await response.aread()
+                    _log_error_body(response.status_code, body.decode("utf-8", errors="replace"))
                     raise LLMResponseError(f"El servidor LLM respondió HTTP {response.status_code}")
                 async for line in response.aiter_lines():
                     piece, finish = _parse_sse_line(line)
@@ -180,6 +182,11 @@ class LlamaCppClient(LLMClient):
             "max_tokens": params.max_tokens,
             "stream": stream,
         }
+
+
+def _log_error_body(status: int, body: str) -> None:
+    excerpt = " ".join(body.split())[:200]
+    logger.warning("Cuerpo de error del LLM HTTP %s: %s", status, excerpt or "(vacío)")
 
 
 def _join_prompt(messages: Sequence[ChatMessage]) -> str:

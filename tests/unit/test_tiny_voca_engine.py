@@ -176,3 +176,23 @@ def test_vendored_frontend_fingerprint() -> None:
 
     assert text.LANGUAGE == "es"
     assert text.frontend_fingerprint() == FRONTEND_FINGERPRINT
+
+
+def test_espeak_calls_use_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    from localcompanion.voice.engines.tiny_voca_frontend import text
+
+    seen: list[dict[str, object]] = []
+
+    def fake_run(command: list[str], **kwargs: object) -> SimpleNamespace:
+        seen.append(kwargs)
+        if "--version" in command:
+            return SimpleNamespace(stdout="eSpeak NG text-to-speech: 1.52.0\n")
+        return SimpleNamespace(stdout="ˈola\n")
+
+    monkeypatch.setattr(text, "espeak_executable", lambda: "espeak-ng")
+    monkeypatch.setattr(text.subprocess, "run", fake_run)
+    assert "1.52.0" in text.espeak_version()
+    text.espeak_words("Mañana\n")
+    assert seen
+    assert all(item.get("encoding") == "utf-8" for item in seen)
+    assert all(item.get("text") is not True for item in seen)

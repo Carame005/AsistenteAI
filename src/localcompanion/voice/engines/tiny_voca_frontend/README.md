@@ -18,10 +18,18 @@ PyTorch.
 Se copian porque el plan de la copia los incluye y para no alterar los
 módulos que sí se importan.
 
-Único cambio respecto al original: `languages/__init__.py` importa los
-perfiles desde `localcompanion.voice.engines.tiny_voca_frontend.languages`
-en lugar de `tiny_voca.languages`. El inventario, las reglas y el
-fingerprint no cambian.
+Cambios respecto al original:
+
+- `languages/__init__.py` importa los perfiles desde
+  `localcompanion.voice.engines.tiny_voca_frontend.languages` en lugar de
+  `tiny_voca.languages`.
+- `text.py` llama a `subprocess.run` con `encoding="utf-8"` en
+  `espeak_version` y `espeak_words`. El original usa `text=True`, que en
+  Windows decodifica con la página de códigos local; eSpeak NG lee y
+  escribe UTF-8. Sin este cambio las tildes y la eñe se corrompen y, si
+  aparece un byte que cp1252 no define, la síntesis falla.
+
+El inventario, las reglas y el fingerprint no cambian.
 
 La pronunciación la produce eSpeak NG 1.52.0, un programa externo con
 licencia GPL-3.0. Este paquete lo ejecuta y lee su salida; no contiene ni

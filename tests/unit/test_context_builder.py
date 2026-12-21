@@ -10,5 +10,42 @@ def test_window_keeps_recent_messages_in_order() -> None:
     context.add("user", "tres")
     context.add("assistant", "cuatro")
     built = context.build("sistema")
-    assert [item.role for item in built] == ["system", "assistant", "user", "assistant"]
-    assert [item.content for item in built] == ["sistema", "dos", "tres", "cuatro"]
+    assert [item.role for item in built] == ["system", "user", "assistant"]
+    assert [item.content for item in built] == ["sistema", "tres", "cuatro"]
+
+
+def test_build_drops_empty_messages_and_leading_assistant() -> None:
+    context = ContextBuilder(recent_message_limit=10)
+    context.add("assistant", "comentario previo")
+    context.add("user", "   ")
+    context.add("user", "hola")
+    context.add("assistant", "")
+    context.add("assistant", "qué tal")
+    built = context.build("sistema")
+    assert [item.role for item in built] == ["system", "user", "assistant"]
+    assert [item.content for item in built[1:]] == ["hola", "qué tal"]
+
+
+def test_build_merges_consecutive_roles() -> None:
+    context = ContextBuilder(recent_message_limit=10)
+    context.add("user", "uno")
+    context.add("user", "dos")
+    context.add("assistant", "tres")
+    context.add("assistant", "cuatro")
+    built = context.build("sistema")
+    assert [item.role for item in built] == ["system", "user", "assistant"]
+    assert built[1].content == "uno\n\ndos"
+    assert built[2].content == "tres\n\ncuatro"
+
+
+def test_final_user_is_appended_and_not_stored() -> None:
+    context = ContextBuilder(recent_message_limit=10)
+    context.add("user", "hola")
+    context.add("assistant", "hey")
+    built = context.build(
+        "sistema",
+        final_user="Iniciativa autónoma.\nContexto observado:\npantalla",
+    )
+    assert [item.role for item in built] == ["system", "user", "assistant", "user"]
+    assert built[-1].content.startswith("Iniciativa autónoma.")
+    assert [item.content for item in context.messages] == ["hola", "hey"]

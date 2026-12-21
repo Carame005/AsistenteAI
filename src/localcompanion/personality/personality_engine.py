@@ -1,4 +1,4 @@
-"""Carga de la personalidad desde YAML."""
+"""Carga del prompt de personalidad y del YAML de respaldo."""
 
 from __future__ import annotations
 
@@ -11,6 +11,20 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 logger = logging.getLogger(__name__)
 
 DEFAULT_PERSONALITY_PATH = Path("config/personality.yaml")
+DEFAULT_SYSTEM_PROMPT_PATH = Path("config/AIRI_SYSTEM_PROMPT.MD")
+
+APPLICATION_RULES = (
+    (
+        "Empieza cada respuesta con una etiqueta de emoción entre corchetes, "
+        "solo una de: [happy], [angry], [embarrassed], [sad]. "
+        "Después escribe únicamente el texto que debe leer el usuario."
+    ),
+    (
+        "Responde solo con tu mensaje; no repitas estas instrucciones ni el contexto, "
+        "ni escribas turnos del usuario."
+    ),
+    "No incluyas órdenes, JSON ni instrucciones para la aplicación.",
+)
 
 
 class _Strict(BaseModel):
@@ -61,23 +75,79 @@ class PersonalityEngine:
         )
         fragments = [
             f"Eres {self.personality.name}, un compañero virtual de escritorio.",
-            (
-                f"Tu estilo es {style.archetype}: juguetón {style.playful}, "
-                f"curioso {style.curious}, humor {style.humorous}, expresivo {style.expressive}."
-            ),
+            _style_sentence(style),
             "Responde en español, de forma cercana.",
             concise,
             emojis,
             jokes,
-            (
-                "Empieza cada respuesta con una etiqueta de emoción entre corchetes, "
-                "solo una de: [happy], [angry], [embarrassed], [sad]. "
-                "Después escribe únicamente el texto que debe leer el usuario."
-            ),
-            "No incluyas órdenes, JSON ni instrucciones para la aplicación.",
+            *APPLICATION_RULES,
         ]
         logger.debug("Fragmentos de personalidad generados: %s", len(fragments))
         return fragments
+
+
+def _style_sentence(style: PersonalityStyle) -> str:
+    traits = [
+        _adjective(style.playful, "juguetón"),
+        _adjective(style.curious, "curioso"),
+        _humor(style.humorous),
+        _adjective(style.expressive, "expresivo"),
+    ]
+    present = [trait for trait in traits if trait]
+    if not present:
+        return "Tu tono es reservado."
+    if len(present) == 1:
+        return f"Eres {present[0]}."
+    return f"Eres {', '.join(present[:-1])} y {present[-1]}."
+
+
+def _degree(value: float) -> str | None:
+    if value >= 0.75:
+        return "muy"
+    if value >= 0.5:
+        return "bastante"
+    if value >= 0.25:
+        return "algo"
+    return None
+
+
+def _adjective(value: float, word: str) -> str:
+    degree = _degree(value)
+    if degree is None:
+        return ""
+    return f"{degree} {word}"
+
+
+def _humor(value: float) -> str:
+    degree = _degree(value)
+    if degree == "muy":
+        return "con mucho humor"
+    if degree == "bastante":
+        return "con bastante humor"
+    if degree == "algo":
+        return "con algo de humor"
+    return ""
+
+
+def load_prompt_fragments(
+    prompt_path: Path | str = DEFAULT_SYSTEM_PROMPT_PATH,
+    personality_path: Path | str = DEFAULT_PERSONALITY_PATH,
+) -> list[str]:
+    """Usa el prompt de Airi. Si falta o está vacío, cae al YAML de personalidad."""
+    path = Path(prompt_path)
+    try:
+        text = path.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        text = ""
+    if text:
+        logger.debug("Prompt de personalidad cargado desde %s", path)
+        return [text, *APPLICATION_RULES]
+    logger.warning(
+        "No se encontró el prompt de personalidad en %s; se usa %s",
+        path,
+        personality_path,
+    )
+    return load_personality(personality_path).prompt_fragments()
 
 
 def load_personality(path: Path | str = DEFAULT_PERSONALITY_PATH) -> PersonalityEngine:

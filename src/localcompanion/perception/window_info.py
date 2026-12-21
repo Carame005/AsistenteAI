@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,11 +13,14 @@ logger = logging.getLogger(__name__)
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
+Rect = tuple[int, int, int, int]
+
 
 @dataclass(frozen=True)
 class WindowInfo:
     title: str
     executable: str
+    pid: int = 0
 
 
 class WindowReader:
@@ -37,6 +41,35 @@ def is_excluded(window: WindowInfo, excluded: list[str]) -> bool:
     executable = Path(window.executable).name.lower()
     title = window.title.lower()
     return executable in names or any(name in title for name in names)
+
+
+def own_window_rects() -> list[Rect]:
+    """Rectángulos en píxeles físicos de las ventanas visibles de este proceso."""
+    user32 = ctypes.windll.user32
+    own_pid = os.getpid()
+    rects: list[Rect] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _collect(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value != own_pid:
+            return True
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return True
+        if rect.right > rect.left and rect.bottom > rect.top:
+            rects.append((rect.left, rect.top, rect.right, rect.bottom))
+        return True
+
+    try:
+        user32.EnumWindows(_collect, 0)
+    except Exception:
+        logger.debug("No se pudieron enumerar las ventanas propias", exc_info=True)
+        return []
+    return rects
 
 
 def _read_foreground() -> WindowInfo:
@@ -60,4 +93,4 @@ def _read_foreground() -> WindowInfo:
                 executable = path_buffer.value
         finally:
             kernel32.CloseHandle(handle)
-    return WindowInfo(title=buffer.value, executable=executable)
+    return WindowInfo(title=buffer.value, executable=executable, pid=int(pid.value))

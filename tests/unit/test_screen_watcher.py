@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,7 @@ from localcompanion.perception.change_detector import ChangeDetector
 from localcompanion.perception.ocr.base import OcrEngine
 from localcompanion.perception.screen_analyzer import ScreenAnalyzer
 from localcompanion.perception.screen_capture import ScreenCapture
-from localcompanion.perception.screen_watcher import ScreenWatcher
+from localcompanion.perception.screen_watcher import ScreenWatcher, mask_regions
 from localcompanion.perception.window_info import WindowInfo, WindowReader
 
 
@@ -22,6 +23,7 @@ class FakeCapture(ScreenCapture):
     def __init__(self, frames: list[np.ndarray]) -> None:
         self.frames = frames
         self.calls = 0
+        self.origin = (0, 0)
 
     def capture(self) -> np.ndarray:
         frame = self.frames[min(self.calls, len(self.frames) - 1)]
@@ -71,6 +73,7 @@ async def _watcher(
     screenshot_dir: Path | None = None,
     ocr: FakeOcr | None = None,
     window: WindowInfo | None = None,
+    own_rects: list[tuple[int, int, int, int]] | None = None,
 ):
     bus = EventBus()
     bus.start()
@@ -98,6 +101,7 @@ async def _watcher(
         save_screenshots=save,
         is_paused=lambda: paused,
         screenshot_dir=screenshot_dir or Path("data/screenshots-test"),
+        own_rects=lambda: list(own_rects or []),
     )
     holder["watcher"] = watcher
     return bus, state, watcher, capture, engine
@@ -189,5 +193,50 @@ async def test_pause_discards_late_analysis() -> None:
         await task
         await bus._queue.join()
         assert published == []
+    finally:
+        await bus.close()
+
+
+def test_mask_regions_clips_to_the_frame() -> None:
+    frame = np.full((10, 12, 4), 40, dtype=np.uint8)
+    mask_regions(frame, [(-4, -2, 3, 4), (8, 6, 20, 20), (30, 30, 40, 40)], (0, 0))
+    assert np.all(frame[0:4, 0:3] == 0)
+    assert np.all(frame[6:10, 8:12] == 0)
+    assert frame[5, 5, 0] == 40
+    assert frame[0, 4, 0] == 40
+
+
+async def test_own_foreground_window_is_not_captured() -> None:
+    bus, _state, watcher, capture, ocr = await _watcher(
+        window=WindowInfo("LocalCompanion", "python.exe", pid=os.getpid()),
+    )
+    try:
+        await watcher.tick()
+        assert capture.calls == 0
+        assert ocr.calls == 0
+    finally:
+        await bus.close()
+
+
+async def test_own_windows_are_masked_before_ocr() -> None:
+    ocr = FakeOcr()
+    seen: list[np.ndarray] = []
+
+    async def recognize(image: np.ndarray) -> str:
+        seen.append(np.array(image, copy=True))
+        ocr.calls += 1
+        return ocr.text
+
+    ocr.recognize = recognize  # type: ignore[method-assign]
+    bus, _state, watcher, _capture, _engine = await _watcher(
+        frames=[_frame(90)],
+        ocr=ocr,
+        own_rects=[(2, 1, 8, 5)],
+    )
+    try:
+        await watcher.tick()
+        assert seen
+        assert np.all(seen[0][1:5, 2:8] == 0)
+        assert seen[0][0, 0, 0] == 90
     finally:
         await bus.close()
