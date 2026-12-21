@@ -12,6 +12,17 @@ from localcompanion.personality.emotion import ALLOWED_EMOTIONS, DEFAULT_EMOTION
 logger = logging.getLogger(__name__)
 
 _TAG = re.compile(r"^\s*\[([^\[\]]*)\]\s*(.*)$", re.DOTALL)
+_EMOJI = re.compile(
+    "["
+    "\U0001f000-\U0001faff"
+    "\U00002600-\U000027bf"
+    "\U00002300-\U000023ff"
+    "\U00002b00-\U00002bff"
+    "\U0000fe0f"
+    "\U0000200d"
+    "]+"
+)
+_SPACES = re.compile(r"[ \t]{2,}")
 
 
 class ParsedResponse(BaseModel):
@@ -26,6 +37,7 @@ class ResponseParser:
 
     def parse(self, raw: str) -> ParsedResponse:
         emotion, text, warning = split_emotion(raw)
+        text = strip_emojis(text).strip()
         if warning:
             logger.warning("%s", warning)
         logger.debug("Respuesta parseada emocion=%s caracteres=%s", emotion, len(text))
@@ -41,14 +53,14 @@ class StreamingEmotionFilter:
 
     def feed(self, chunk: str) -> str:
         if self._decided:
-            return chunk
+            return strip_emojis(chunk)
         self._buffer += chunk
         if _waiting_for_tag(self._buffer):
             return ""
         self._decided = True
         _emotion, text, _warning = split_emotion(self._buffer)
         self._buffer = ""
-        return text
+        return strip_emojis(text).strip()
 
     def finish(self) -> str:
         if self._decided:
@@ -56,7 +68,13 @@ class StreamingEmotionFilter:
         self._decided = True
         _emotion, text, _warning = split_emotion(self._buffer)
         self._buffer = ""
-        return text
+        return strip_emojis(text).strip()
+
+
+def strip_emojis(text: str) -> str:
+    """Quita pictogramas. Deja letras, tildes, eñes y signos españoles."""
+    cleaned = _EMOJI.sub("", text)
+    return _SPACES.sub(" ", cleaned)
 
 
 def split_emotion(raw: str) -> tuple[Emotion, str, str | None]:

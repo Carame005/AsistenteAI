@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from fakes import FakeLLMClient, unavailable
-from localcompanion.ai.conversation_manager import ConversationManager
+from localcompanion.ai.conversation_manager import ConversationManager, _spontaneous_instruction
 from localcompanion.core.config import LLMSettings
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
@@ -116,7 +116,7 @@ async def test_spontaneous_comment_is_not_stored_as_user_message() -> None:
         assert client.last_messages[0].role == "system"
         assert "Iniciativa autónoma" not in client.last_messages[0].content
         assert client.last_messages[-1].role == "user"
-        assert "Contexto observado:" in client.last_messages[-1].content
+        assert "Contexto observado, solo de apoyo:" in client.last_messages[-1].content
         assert "Aplicación: code.exe" in client.last_messages[-1].content
         assert state.state is AppState.IDLE
     finally:
@@ -255,6 +255,47 @@ async def test_image_failure_retries_without_vision() -> None:
         assert client.calls == 2
         assert client.seen_images == [(b"jpeg",), ()]
         assert manager.context.messages[-1].content == "Sin imagen"
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+def test_spontaneous_instruction_is_concrete_and_avoids_repeats() -> None:
+    comment = _spontaneous_instruction(
+        "COMMENT", "Aplicación: isaac.exe", ("Ese enemigo no me gusta",)
+    )
+    assert "Parece que" in comment
+    assert "Veo que" in comment
+    assert "No nombres el juego ni la aplicación." in comment
+    assert "No uses emojis." in comment
+    assert "solo de apoyo" in comment
+    assert "Ese enemigo no me gusta" in comment
+    assert "Aplicación: isaac.exe" in comment
+    reaction = _spontaneous_instruction("REACTION", "Aplicación: chrome.exe", ())
+    assert "Puedes mencionar brevemente a qué ha cambiado el usuario." in reaction
+    assert "No nombres el juego ni la aplicación." not in reaction
+
+
+async def test_spontaneous_comment_is_remembered_for_the_next_one() -> None:
+    client = FakeLLMClient(["[happy] Ese enemigo no me gusta"])
+    bus, _state, manager = await _ready(client)
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "sala")
+        async with asyncio.timeout(1):
+            await done.wait()
+        done.clear()
+        client.chunks = ["[happy] ¿Llegas con esa vida?"]
+        assert manager.request_spontaneous("COMMENT", "sala")
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert "Ese enemigo no me gusta" in client.last_messages[-1].content
+        assert "No nombres el juego ni la aplicación." in client.last_messages[-1].content
     finally:
         await manager.close()
         await bus.close()

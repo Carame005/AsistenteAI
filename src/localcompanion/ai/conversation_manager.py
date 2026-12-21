@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Sequence
 from uuid import uuid4
 
 from localcompanion.ai.context_builder import ContextBuilder
@@ -41,6 +42,7 @@ _SCREEN_QUESTION = re.compile(
     re.IGNORECASE,
 )
 _IMAGE_NOTE = "La imagen adjunta es la pantalla actual del usuario y puede contener texto parcial."
+_RECENT_SPONTANEOUS = 3
 
 
 class ConversationManager:
@@ -74,6 +76,7 @@ class ConversationManager:
         self._spontaneous = False
         self._screen_image = screen_image
         self._vision_available = True
+        self._recent_spontaneous: deque[str] = deque(maxlen=_RECENT_SPONTANEOUS)
         self.screen_summary = ""
 
     def set_screen_image(self, screen_image: Callable[[], bytes | None] | None) -> None:
@@ -225,11 +228,10 @@ class ConversationManager:
             extra = self._turn_context("" if spontaneous else text)
             final_user = None
             if spontaneous:
-                final_user = (
-                    f"Iniciativa autónoma ({kind or 'COMMENT'}). "
-                    "Haz un comentario corto en español sobre lo que ve el usuario. "
-                    "No des órdenes ni inventes acciones.\n"
-                    f"Contexto observado:\n{text}"
+                final_user = _spontaneous_instruction(
+                    kind or "COMMENT",
+                    text,
+                    tuple(self._recent_spontaneous),
                 )
             image = self._image_for_turn(text, spontaneous=spontaneous)
             if image is not None:
@@ -252,6 +254,8 @@ class ConversationManager:
                 self._context.add("assistant", parsed.text)
                 if self._memory is not None:
                     self._memory.add_message("assistant", parsed.text)
+                if spontaneous:
+                    self._recent_spontaneous.append(parsed.text)
             else:
                 logger.warning(
                     "Respuesta vacía del LLM request_id=%s finish=%s; no se guarda",
@@ -399,3 +403,32 @@ class ConversationManager:
         if not parts:
             return None
         return "\n\n".join(parts)
+
+
+def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> str:
+    """Pide un comentario corto y concreto, distinto de los anteriores."""
+    lines = [
+        f"Iniciativa autónoma ({kind}).",
+        "Estás viendo la pantalla junto al usuario, como una amiga sentada a su lado, "
+        "y hablas en voz alta.",
+        "Di una frase, dos como máximo, en español.",
+        "Fíjate en un detalle concreto de la imagen: un enemigo, un objeto, la vida, "
+        "la sala o algo raro.",
+        "Reacciona con una opinión, una broma, una duda o una pregunta corta. "
+        "Varía entre esas formas.",
+        "No describas la pantalla en general.",
+        'No empieces con "Parece que" ni con "Veo que".',
+        "No desees suerte ni cierres con una despedida.",
+        "No des órdenes ni inventes acciones.",
+        "No uses emojis.",
+    ]
+    if kind == "REACTION":
+        lines.append("Puedes mencionar brevemente a qué ha cambiado el usuario.")
+    else:
+        lines.append("No nombres el juego ni la aplicación.")
+    if recent:
+        lines.append("Tus últimos comentarios, no repitas sus ideas ni su forma:")
+        lines.extend(f"- {item}" for item in recent)
+    lines.append("Contexto observado, solo de apoyo:")
+    lines.append(context)
+    return "\n".join(lines)

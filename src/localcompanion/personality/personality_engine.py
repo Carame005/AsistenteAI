@@ -24,6 +24,7 @@ APPLICATION_RULES = (
         "ni escribas turnos del usuario."
     ),
     "No incluyas órdenes, JSON ni instrucciones para la aplicación.",
+    "No uses emojis ni emoticonos: lo que escribes también se lee en voz alta.",
 )
 
 

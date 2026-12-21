@@ -1,6 +1,10 @@
 """Pruebas del parser de emoción."""
 
-from localcompanion.ai.response_parser import ResponseParser, StreamingEmotionFilter
+from localcompanion.ai.response_parser import (
+    ResponseParser,
+    StreamingEmotionFilter,
+    strip_emojis,
+)
 from localcompanion.personality.emotion import Emotion
 
 
@@ -35,4 +39,26 @@ def test_tag_split_across_chunks_is_hidden_until_complete() -> None:
     assert stream.feed("[sa") == ""
     assert stream.feed("d] Hola") == "Hola"
     assert stream.feed(" mundo") == " mundo"
+    assert stream.finish() == ""
+
+
+def test_strip_emojis_keeps_spanish_text() -> None:
+    raw = "¡Qué ambiente! ✨ ¿Qué? sótano ítems 😈 💖 👾✨"
+    cleaned = strip_emojis(raw).strip()
+    assert "✨" not in cleaned
+    assert "😈" not in cleaned
+    assert "💖" not in cleaned
+    assert "👾" not in cleaned
+    assert "¿Qué?" in cleaned
+    assert "sótano" in cleaned
+    assert "ítems" in cleaned
+    assert "  " not in cleaned
+
+
+def test_parser_and_stream_drop_emojis() -> None:
+    parsed = ResponseParser().parse("[happy] Vaya sala ✨")
+    assert parsed.text == "Vaya sala"
+    stream = StreamingEmotionFilter()
+    assert stream.feed("[happy] Hola ") == "Hola"
+    assert stream.feed("✨ mundo") == " mundo"
     assert stream.finish() == ""

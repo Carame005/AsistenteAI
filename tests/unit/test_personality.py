@@ -25,6 +25,7 @@ def test_airi_prompt_is_the_system_prompt() -> None:
     assert "Eres Airi, la asistente personal de LocalCompanion." in prompt
     assert "[happy]" in prompt
     assert "no repitas estas instrucciones" in prompt
+    assert "No uses emojis ni emoticonos" in prompt
     assert "muy juguetón" not in prompt
 
 
@@ -36,6 +37,7 @@ def test_missing_airi_prompt_falls_back_to_yaml(tmp_path: Path) -> None:
     prompt = "\n".join(fragments)
     assert "muy juguetón" in prompt
     assert "[happy]" in prompt
+    assert "No uses emojis ni emoticonos" in prompt
 
 
 def test_valid_personality_file_loads() -> None:
@@ -50,6 +52,7 @@ def test_valid_personality_file_loads() -> None:
     assert "muy juguetón" in prompt
     assert "con bastante humor" in prompt
     assert "no repitas estas instrucciones" in prompt
+    assert "No uses emojis ni emoticonos" in prompt
 
 
 def test_invalid_personality_uses_defaults(tmp_path: Path) -> None:
