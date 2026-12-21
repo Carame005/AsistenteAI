@@ -1,0 +1,88 @@
+"""Resumen compacto de la pantalla. No llama al LLM."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+
+import numpy as np
+
+from localcompanion.core.event_bus import EventBus
+from localcompanion.core.events import ScreenAnalysisCompleted, ScreenAnalysisRequested
+from localcompanion.core.logging_setup import private
+from localcompanion.core.state_manager import AppState, StateManager
+from localcompanion.perception.ocr.base import OcrEngine
+from localcompanion.perception.window_info import WindowInfo
+
+logger = logging.getLogger(__name__)
+
+
+class ScreenAnalyzer:
+    """Hace OCR y publica un resumen breve. El análisis multimodal queda desactivado."""
+
+    def __init__(
+        self,
+        bus: EventBus,
+        state: StateManager,
+        ocr: OcrEngine,
+        *,
+        summary_max_chars: int,
+        still_allowed: Callable[[], bool],
+    ) -> None:
+        self._bus = bus
+        self._state = state
+        self._ocr = ocr
+        self._summary_max_chars = summary_max_chars
+        self._still_allowed = still_allowed
+        self.last_summary = ""
+        self.multimodal_enabled = False
+
+    async def analyze(self, image: np.ndarray, window: WindowInfo, reason: str) -> str | None:
+        if not self._still_allowed():
+            logger.debug("Análisis de pantalla omitido: observación detenida")
+            return None
+        entered = False
+        if self._state.state is AppState.IDLE:
+            await self._state.set_state(AppState.OBSERVING, reason="screen_analysis")
+            entered = True
+        await self._bus.publish(ScreenAnalysisRequested(source="screen_analyzer", reason=reason))
+        try:
+            text = await self._ocr.recognize(image)
+        except Exception:
+            logger.exception("Fallo del OCR")
+            text = ""
+        if not self._still_allowed():
+            logger.debug("Resumen de pantalla descartado: la observación se detuvo")
+            await self._leave(entered)
+            return None
+        summary = _compact(window, text, self._summary_max_chars)
+        self.last_summary = summary
+        logger.debug("Resumen de pantalla texto=%s", private(summary))
+        await self._bus.publish(
+            ScreenAnalysisCompleted(
+                source="screen_analyzer",
+                summary=summary,
+                application=window.executable,
+                title=window.title,
+            )
+        )
+        await self._leave(entered)
+        return summary
+
+    async def _leave(self, entered: bool) -> None:
+        if entered and self._state.state is AppState.OBSERVING:
+            await self._state.set_state(AppState.IDLE, reason="screen_analysis_done")
+
+
+def _compact(window: WindowInfo, text: str, limit: int) -> str:
+    excerpt = " ".join(text.split())
+    if len(excerpt) > limit:
+        excerpt = excerpt[: limit - 1].rstrip() + "…"
+    parts = []
+    if window.executable:
+        parts.append(f"Aplicación: {window.executable}")
+    if window.title:
+        parts.append(f"Ventana: {window.title}")
+    if excerpt:
+        parts.append(f"Texto: {excerpt}")
+    return " | ".join(parts) if parts else "Sin texto visible"

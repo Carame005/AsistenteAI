@@ -1,0 +1,76 @@
+app:
+  name: LocalCompanion
+  log_level: INFO
+
+logging:
+  console_level: INFO
+  file_path: logs/localcompanion.log
+  max_bytes: 5242880
+  backup_count: 5
+  log_private_content: false
+
+llm:
+  provider: llamacpp
+  base_url: http://127.0.0.1:8090
+  model: local-model
+  api_key_env: LOCALCOMPANION_LLM_API_KEY
+  timeout_seconds: 120
+  connect_timeout_seconds: 10
+  max_tokens: 512
+  temperature: 0.8
+  health_check_interval_seconds: 15
+
+voice:
+  enabled: true
+  tts_engine: piper
+  voices_dir: voices
+  active_voice_id: null
+  speech_rate: 1.0
+  volume: 1.0
+  output_device: null
+  max_download_mb: 200
+
+stt:
+  enabled: false
+  model: small
+  device: cpu
+  compute_type: int8
+  language: es
+  models_dir: models/stt
+  input_device: null
+  listen_mode: push_to_talk
+  max_record_seconds: 30
+  review_before_send: true
+  interrupt_tts: true
+
+perception:
+  screen_observation_enabled: false
+  capture_interval_seconds: 2.0
+  analyze_on_significant_change: true
+  change_threshold: 0.04
+  save_screenshots: false
+  excluded_applications: []
+  ocr_language: es
+  summary_max_chars: 400
+
+memory:
+  enabled: true
+  database_path: data/localcompanion.sqlite3
+  recent_message_limit: 20
+
+behavior:
+  autonomous_actions_enabled: false
+  global_cooldown_seconds: 90
+  max_spontaneous_actions_per_hour: 8
+  event_cooldown_seconds: 600
+  user_activity_grace_seconds: 20
+  min_summary_change: 0.3
+
+avatar:
+  enabled: true
+  expressions_dir: assets/expressions
+  size_px: 400
+  always_on_top: true
+  position: null
+  emotion_decay_seconds: 30
+  talking_hold_ms: 300

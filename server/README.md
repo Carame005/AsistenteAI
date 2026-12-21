@@ -1,0 +1,48 @@
+# Servidor LLM de LocalCompanion
+
+Instancia propia de `llama-server`, separada de AIChat: puerto `8090`, host `127.0.0.1`, logs en `logs/llm/` y API key propia.
+
+Los binarios de llama.cpp se leen desde `D:\ProyectosPersonales\AIChat\server` (o `LOCALCOMPANION_LLAMA_DIR`). El script no escribe en esa carpeta ni detiene otros procesos.
+
+## Modelo
+
+El modelo de chat es Gemma 4 E4B instruction-tuned, en el GGUF oficial de Google con QAT Q4_0:
+
+- Repositorio: https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf
+- Archivo: `gemma-4-E4B_q4_0-it.gguf` (5.15 GB)
+- Licencia de la ficha: Apache 2.0. Texto de Gemma 4: https://ai.google.dev/gemma/docs/gemma_4_license
+
+El repositorio base https://huggingface.co/google/gemma-4-E4B es safetensors y no lo carga `llama-server`. El proyector multimodal no se descarga: la pantalla sigue sin enviar imágenes al modelo.
+
+Desde la raíz del repositorio, la descarga solo ocurre al ejecutar:
+
+```bat
+server\install-llm.bat
+```
+
+El archivo queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`. Esa carpeta no entra en Git. El `.bat` no arranca el servidor.
+
+```powershell
+$env:LOCALCOMPANION_MODEL = "D:\ProyectosPersonales\AsistenteAI\models\llm\gemma-4-E4B_q4_0-it.gguf"
+$env:LOCALCOMPANION_LLM_API_KEY = "elige-una-clave-local"
+```
+
+La misma clave debe estar disponible para la aplicación en `LOCALCOMPANION_LLM_API_KEY`. No la guardes en `config/settings.yaml`.
+
+## Arrancar
+
+Desde la raíz del repositorio:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File server\start-llm.ps1
+```
+
+Comprobación:
+
+```powershell
+curl http://127.0.0.1:8090/health
+```
+
+Si AIChat está en el puerto 8081, el script avisa: con 12 GB de VRAM no caben dos modelos de 12B a la vez. No lo detiene.
+
+Variables opcionales: `LOCALCOMPANION_LLAMA_DIR`, `LOCALCOMPANION_LLM_HOST`, `LOCALCOMPANION_LLM_PORT`.

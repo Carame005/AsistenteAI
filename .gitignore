@@ -1,0 +1,30 @@
+# Base de conocimiento local para agentes
+.cursor/knowledge/
+
+# Entorno y artefactos de Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Herramientas
+.pytest_cache/
+.ruff_cache/
+
+# Logs de depuración
+logs/
+
+# Datos privados y modelos de voz (se conservan las carpetas vacías)
+data/*
+!data/.gitkeep
+voices/*
+!voices/.gitkeep
+
+# Modelos STT descargados bajo demanda
+models/
+
+# Empaquetado local
+build/
+dist/
+*.spec.bak
+

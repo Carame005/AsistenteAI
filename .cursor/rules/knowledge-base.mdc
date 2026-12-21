@@ -1,0 +1,19 @@
+---
+description: Consultar la documentación de conocimiento del proyecto antes de modificarlo
+alwaysApply: true
+---
+
+# Consulta de la base de conocimiento
+
+Antes de modificar el proyecto:
+
+1. Lee `AGENTS.md`: contiene el resumen y la tabla "tarea -> documento".
+2. Lee **solo** los documentos de `.cursor/knowledge/` que indique la tabla de `AGENTS.md` para esa tarea. No cargues los cinco por defecto.
+3. Si una tarea no toca el proyecto (p. ej. una pregunta general), no es necesario leer la documentación.
+
+Reglas:
+
+- No inventes información: si la documentación marca algo como desconocido o abierto, trátalo como tal.
+- Si la documentación y el código real discrepan, prevalece el código; señala la discrepancia.
+- Las decisiones marcadas como abiertas en `decisions.md` requieren confirmación del usuario antes de implementar lo afectado.
+- El plan maestro en `Plan/LocalCompanion_Plan_Maestro.md` sigue siendo la fuente detallada cuando la documentación no basta.

@@ -1,0 +1,258 @@
+"""Reglas de iniciativa: cuándo un cambio de pantalla merece un comentario."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections import deque
+from collections.abc import Callable
+from enum import IntEnum, StrEnum
+from uuid import uuid4
+
+from localcompanion.core.config import BehaviorSettings
+from localcompanion.core.event_bus import EventBus
+from localcompanion.core.events import (
+    AIResponseCompleted,
+    ApplicationChanged,
+    AutonomousActionApproved,
+    AutonomousActionRejected,
+    AutonomousActionRequested,
+    BaseEvent,
+    EventType,
+    ScreenAnalysisCompleted,
+    UserMessage,
+    UserSpeechDetected,
+    UserSpeechTranscribed,
+)
+from localcompanion.core.logging_setup import private
+from localcompanion.core.state_manager import AppState, StateManager
+
+logger = logging.getLogger(__name__)
+
+_HOUR_SECONDS = 3600.0
+
+
+class InitiativeKind(StrEnum):
+    REACTION = "REACTION"
+    COMMENT = "COMMENT"
+    QUESTION = "QUESTION"
+    CONVERSATION = "CONVERSATION"
+    REPLY = "REPLY"
+
+
+class InitiativePriority(IntEnum):
+    """Menor número, mayor prioridad. El usuario siempre gana."""
+
+    USER = 1
+    PENDING_REPLY = 2
+    SCREEN_EVENT = 3
+    SPONTANEOUS = 4
+    UNPROMPTED = 5
+
+
+class BehaviorManager:
+    """Decide si un cambio de pantalla puede convertirse en un comentario."""
+
+    def __init__(
+        self,
+        bus: EventBus,
+        state: StateManager,
+        settings: BehaviorSettings,
+        *,
+        initiative_enabled: bool,
+        observation_enabled: Callable[[], bool],
+        request_comment: Callable[[str, str], bool],
+        cancel_comment: Callable[[], object],
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self._bus = bus
+        self._state = state
+        self._settings = settings
+        self.initiative_enabled = initiative_enabled
+        self._observation_enabled = observation_enabled
+        self._request_comment = request_comment
+        self._cancel_comment = cancel_comment
+        self._clock = clock or time.monotonic
+        self._pending_application: str | None = None
+        self._last_commented_summary = ""
+        self._last_global = 0.0
+        self._event_times: dict[str, float] = {}
+        self._approved_at: deque[float] = deque()
+        self._last_user_activity = 0.0
+        self._spontaneous_active = False
+
+    def start(self) -> None:
+        self._bus.subscribe(EventType.APPLICATION_CHANGED, self._on_application)
+        self._bus.subscribe(EventType.SCREEN_ANALYSIS_COMPLETED, self._on_screen)
+        self._bus.subscribe(EventType.USER_MESSAGE, self._on_user)
+        self._bus.subscribe(EventType.USER_SPEECH_DETECTED, self._on_speech)
+        self._bus.subscribe(EventType.USER_SPEECH_TRANSCRIBED, self._on_speech_text)
+        self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_response)
+        logger.debug("BehaviorManager suscrito; iniciativa=%s", self.initiative_enabled)
+
+    def close(self) -> None:
+        self._bus.unsubscribe(EventType.APPLICATION_CHANGED, self._on_application)
+        self._bus.unsubscribe(EventType.SCREEN_ANALYSIS_COMPLETED, self._on_screen)
+        self._bus.unsubscribe(EventType.USER_MESSAGE, self._on_user)
+        self._bus.unsubscribe(EventType.USER_SPEECH_DETECTED, self._on_speech)
+        self._bus.unsubscribe(EventType.USER_SPEECH_TRANSCRIBED, self._on_speech_text)
+        self._bus.unsubscribe(EventType.AI_RESPONSE_COMPLETED, self._on_response)
+        logger.debug("BehaviorManager cerrado")
+
+    def set_initiative(self, enabled: bool) -> None:
+        self.initiative_enabled = enabled
+        logger.info("Iniciativa enabled=%s", enabled)
+
+    def note_user_activity(self) -> None:
+        self._last_user_activity = self._clock()
+
+    async def _on_application(self, event: BaseEvent) -> None:
+        if isinstance(event, ApplicationChanged):
+            self._pending_application = event.application
+
+    async def _on_screen(self, event: BaseEvent) -> None:
+        if not isinstance(event, ScreenAnalysisCompleted):
+            return
+        application = self._pending_application or event.application
+        reacted_to_app = self._pending_application is not None
+        self._pending_application = None
+        if reacted_to_app:
+            kind = InitiativeKind.REACTION
+            priority = InitiativePriority.SCREEN_EVENT
+        else:
+            change = summary_change(self._last_commented_summary, event.summary)
+            if change < self._settings.min_summary_change:
+                logger.debug("Cambio de pantalla menor; no se comenta change=%.2f", change)
+                return
+            kind = InitiativeKind.COMMENT
+            priority = InitiativePriority.SPONTANEOUS
+        await self._consider(kind, priority, application, event.summary)
+
+    async def _on_user(self, event: BaseEvent) -> None:
+        if isinstance(event, UserMessage):
+            self.note_user_activity()
+            await self._yield_to_user()
+
+    async def _on_speech(self, event: BaseEvent) -> None:
+        if isinstance(event, UserSpeechDetected):
+            self.note_user_activity()
+            await self._yield_to_user()
+
+    async def _on_speech_text(self, event: BaseEvent) -> None:
+        if isinstance(event, UserSpeechTranscribed):
+            self.note_user_activity()
+
+    async def _on_response(self, event: BaseEvent) -> None:
+        if isinstance(event, AIResponseCompleted):
+            self._spontaneous_active = False
+
+    async def _yield_to_user(self) -> None:
+        if not self._spontaneous_active:
+            return
+        logger.info("Comentario autónomo cancelado por actividad del usuario")
+        result = self._cancel_comment()
+        if hasattr(result, "__await__"):
+            await result
+        self._spontaneous_active = False
+
+    async def _consider(
+        self,
+        kind: InitiativeKind,
+        priority: InitiativePriority,
+        application: str,
+        summary: str,
+    ) -> None:
+        action_id = uuid4().hex
+        reason = "cambio_de_pantalla"
+        await self._bus.publish(
+            AutonomousActionRequested(
+                source="behavior_manager",
+                action_id=action_id,
+                kind=kind.value,
+                priority=int(priority),
+                reason=reason,
+            )
+        )
+        rejection = self._rejection(kind, application)
+        if rejection is not None:
+            await self._bus.publish(
+                AutonomousActionRejected(
+                    source="behavior_manager",
+                    action_id=action_id,
+                    kind=kind.value,
+                    priority=int(priority),
+                    reason=rejection,
+                )
+            )
+            logger.debug("Iniciativa rechazada kind=%s reason=%s", kind, rejection)
+            return
+        started = self._request_comment(kind.value, summary)
+        if not started:
+            await self._bus.publish(
+                AutonomousActionRejected(
+                    source="behavior_manager",
+                    action_id=action_id,
+                    kind=kind.value,
+                    priority=int(priority),
+                    reason="conversacion_ocupada",
+                )
+            )
+            return
+        now = self._clock()
+        self._last_global = now
+        self._event_times[f"{application}:{kind.value}"] = now
+        self._approved_at.append(now)
+        self._last_commented_summary = summary
+        self._spontaneous_active = True
+        await self._bus.publish(
+            AutonomousActionApproved(
+                source="behavior_manager",
+                action_id=action_id,
+                kind=kind.value,
+                priority=int(priority),
+                reason=reason,
+            )
+        )
+        logger.info("Iniciativa aprobada kind=%s resumen=%s", kind, private(summary))
+
+    def _rejection(self, kind: InitiativeKind, application: str) -> str | None:
+        if not self.initiative_enabled:
+            return "iniciativa_desactivada"
+        if not self._observation_enabled():
+            return "observacion_apagada"
+        if self._state.is_paused:
+            return "en_pausa"
+        if self._state.state is not AppState.IDLE:
+            return "estado_no_idle"
+        now = self._clock()
+        grace = self._settings.user_activity_grace_seconds
+        if self._last_user_activity and now - self._last_user_activity < grace:
+            return "usuario_activo"
+        if self._last_global and now - self._last_global < self._settings.global_cooldown_seconds:
+            return "cooldown_global"
+        key = f"{application}:{kind.value}"
+        last_event = self._event_times.get(key)
+        if last_event is not None and now - last_event < self._settings.event_cooldown_seconds:
+            return "cooldown_evento"
+        self._prune(now)
+        if len(self._approved_at) >= self._settings.max_spontaneous_actions_per_hour:
+            return "limite_horario"
+        return None
+
+    def _prune(self, now: float) -> None:
+        while self._approved_at and now - self._approved_at[0] >= _HOUR_SECONDS:
+            self._approved_at.popleft()
+
+
+def summary_change(previous: str, current: str) -> float:
+    """Diferencia textual entre 0 (igual) y 1 (sin palabras en común)."""
+    if previous == current:
+        return 0.0
+    if not previous:
+        return 1.0
+    left = set(previous.lower().split())
+    right = set(current.lower().split())
+    if not left and not right:
+        return 0.0
+    union = left | right
+    return 1.0 - (len(left & right) / len(union))

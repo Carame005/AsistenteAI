@@ -1,0 +1,193 @@
+"""Pruebas de la observación de pantalla con dobles."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import numpy as np
+
+from localcompanion.core.event_bus import EventBus
+from localcompanion.core.events import BaseEvent, EventType, ScreenAnalysisCompleted
+from localcompanion.core.state_manager import AppState, StateManager
+from localcompanion.perception.change_detector import ChangeDetector
+from localcompanion.perception.ocr.base import OcrEngine
+from localcompanion.perception.screen_analyzer import ScreenAnalyzer
+from localcompanion.perception.screen_capture import ScreenCapture
+from localcompanion.perception.screen_watcher import ScreenWatcher
+from localcompanion.perception.window_info import WindowInfo, WindowReader
+
+
+class FakeCapture(ScreenCapture):
+    def __init__(self, frames: list[np.ndarray]) -> None:
+        self.frames = frames
+        self.calls = 0
+
+    def capture(self) -> np.ndarray:
+        frame = self.frames[min(self.calls, len(self.frames) - 1)]
+        self.calls += 1
+        return frame
+
+
+class FakeOcr(OcrEngine):
+    def __init__(self, text: str = "hola pantalla", delay: float = 0) -> None:
+        self.text = text
+        self.delay = delay
+        self.calls = 0
+
+    async def recognize(self, image: np.ndarray) -> str:
+        self.calls += 1
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return self.text
+
+    async def health_check(self) -> bool:
+        return True
+
+
+class FakeWindows(WindowReader):
+    def __init__(self, window: WindowInfo) -> None:
+        self.window = window
+
+    def read(self) -> WindowInfo:
+        return self.window
+
+
+def _is_empty(path: Path) -> bool:
+    return not any(path.iterdir())
+
+
+def _frame(value: int) -> np.ndarray:
+    return np.full((40, 60, 4), value, dtype=np.uint8)
+
+
+async def _watcher(
+    *,
+    enabled: bool = True,
+    paused: bool = False,
+    excluded: list[str] | None = None,
+    frames: list[np.ndarray] | None = None,
+    save: bool = False,
+    screenshot_dir: Path | None = None,
+    ocr: FakeOcr | None = None,
+    window: WindowInfo | None = None,
+):
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    capture = FakeCapture(frames or [_frame(10), _frame(10)])
+    engine = ocr or FakeOcr()
+    holder: dict[str, ScreenWatcher] = {}
+    analyzer = ScreenAnalyzer(
+        bus,
+        state,
+        engine,
+        summary_max_chars=40,
+        still_allowed=lambda: holder["watcher"].still_allowed(),
+    )
+    watcher = ScreenWatcher(
+        bus,
+        capture,
+        ChangeDetector(0.04),
+        analyzer,
+        FakeWindows(window or WindowInfo("Editor", "C:/Apps/editor.exe")),
+        enabled=enabled,
+        excluded_applications=excluded or [],
+        analyze_on_significant_change=True,
+        save_screenshots=save,
+        is_paused=lambda: paused,
+        screenshot_dir=screenshot_dir or Path("data/screenshots-test"),
+    )
+    holder["watcher"] = watcher
+    return bus, state, watcher, capture, engine
+
+
+async def test_minor_change_does_not_request_ocr() -> None:
+    bus, _state, watcher, _capture, ocr = await _watcher(frames=[_frame(10), _frame(10)])
+    try:
+        await watcher.tick()
+        await watcher.tick()
+        assert ocr.calls == 1
+    finally:
+        await bus.close()
+
+
+async def test_disabled_or_paused_does_not_capture() -> None:
+    bus, _state, watcher, capture, _ocr = await _watcher(enabled=False)
+    try:
+        await watcher.tick()
+        assert capture.calls == 0
+    finally:
+        await bus.close()
+
+    bus, _state, watcher, capture, _ocr = await _watcher(paused=True)
+    try:
+        await watcher.tick()
+        assert capture.calls == 0
+    finally:
+        await bus.close()
+
+
+async def test_excluded_application_is_not_captured() -> None:
+    bus, _state, watcher, capture, ocr = await _watcher(excluded=["editor.exe"])
+    try:
+        await watcher.tick()
+        assert capture.calls == 0
+        assert ocr.calls == 0
+    finally:
+        await bus.close()
+
+
+async def test_screenshots_are_not_written_by_default(tmp_path: Path) -> None:
+    bus, _state, watcher, _capture, _ocr = await _watcher(screenshot_dir=tmp_path, save=False)
+    try:
+        await watcher.tick()
+        assert _is_empty(tmp_path)
+    finally:
+        await bus.close()
+
+
+async def test_summary_is_short_and_has_no_pixels() -> None:
+    bus, _state, watcher, _capture, _ocr = await _watcher(
+        ocr=FakeOcr("palabra " * 40),
+    )
+    summaries: list[ScreenAnalysisCompleted] = []
+    done = asyncio.Event()
+
+    async def on_summary(event: BaseEvent) -> None:
+        assert isinstance(event, ScreenAnalysisCompleted)
+        summaries.append(event)
+        done.set()
+
+    bus.subscribe(EventType.SCREEN_ANALYSIS_COMPLETED, on_summary)
+    try:
+        await watcher.tick()
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert summaries
+        assert "Texto:" in summaries[0].summary
+        assert len(summaries[0].summary) < 120
+        assert not hasattr(summaries[0], "image")
+    finally:
+        await bus.close()
+
+
+async def test_pause_discards_late_analysis() -> None:
+    ocr = FakeOcr(delay=0.05)
+    bus, _state, watcher, _capture, _engine = await _watcher(ocr=ocr)
+    published: list[str] = []
+
+    async def on_summary(event: BaseEvent) -> None:
+        published.append("yes")
+
+    bus.subscribe(EventType.SCREEN_ANALYSIS_COMPLETED, on_summary)
+    try:
+        task = asyncio.create_task(watcher.tick())
+        await asyncio.sleep(0.01)
+        watcher.enabled = False
+        await task
+        await bus._queue.join()
+        assert published == []
+    finally:
+        await bus.close()

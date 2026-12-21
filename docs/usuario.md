@@ -1,0 +1,74 @@
+# Guía de usuario
+
+LocalCompanion es un compañero de escritorio para Windows 11. Funciona en el equipo. El modelo de conversación es un servidor local aparte.
+
+## Instalación para desarrollo
+
+Hace falta Python 3.12 o superior y uv.
+
+```powershell
+uv sync
+```
+
+Descarga el modelo con `server\install-llm.bat`. Queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`. Arranca el servidor como indica `server/README.md`, con esa ruta en `LOCALCOMPANION_MODEL`. La clave va en la variable `LOCALCOMPANION_LLM_API_KEY`, no en un archivo del proyecto.
+
+```powershell
+$env:LOCALCOMPANION_LLM_API_KEY = "la-misma-clave-del-servidor"
+uv run python main.py
+```
+
+## Carpeta ejecutable
+
+Solo para uso personal. El motor de voz Piper (`piper-tts`) es GPL-3.0-or-later. No redistribuyas la carpeta generada.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+```
+
+El resultado queda en `dist/LocalCompanion`. Los datos, las voces, los modelos y los logs se guardan junto al ejecutable.
+
+## Primer uso
+
+La primera vez aparece un asistente. Puedes omitir cualquier paso:
+
+1. Comprobar el modelo local.
+2. Elegir o instalar una voz.
+3. Leer el aviso del micrófono. Sigue apagado hasta que lo actives.
+4. Leer la privacidad. La pantalla y la iniciativa empiezan apagadas.
+
+## Privacidad
+
+- La observación de pantalla viene desactivada.
+- La iniciativa viene desactivada.
+- No se guardan capturas salvo que lo actives en Exclusiones.
+- Puedes excluir ejecutables para que no se capturen.
+- El texto privado no se escribe en el log salvo que actives `logging.log_private_content`.
+
+## Voz
+
+El botón Voz lista las voces instaladas, permite probarlas e instalar una desde un archivo local o desde `rhasspy/piper-voices`. La descarga solo ocurre si aceptas la ficha y la licencia. Silencio corta el audio y deja el chat de texto.
+
+## Micrófono
+
+El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. La primera activación descarga el modelo a `models/stt`. Si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
+
+## Pantalla
+
+«Observar pantalla» activa la captura periódica. Un cambio pequeño no dispara el análisis. El resumen usa la ventana activa y el OCR de Windows. No se envía la imagen al modelo.
+
+## Iniciativa
+
+«Iniciativa» permite comentarios breves cuando la pantalla cambia de forma relevante. Solo actúa si la observación también está activa, la aplicación está en reposo y no acabas de escribir, hablar o enviar un mensaje. Hay una pausa mínima entre comentarios, otra para no repetir la misma reacción y un máximo por hora. Un mensaje tuyo cancela el comentario en curso.
+
+## Memoria
+
+Memoria muestra los recuerdos. Puedes añadirlos, corregirlos, borrarlos o desactivar el guardado. «Copia de seguridad» guarda la base en `data/backups`. Al arrancar también se conserva una copia y se mantienen las cinco más recientes.
+
+## Problemas
+
+- LLM desconectado: arranca el servidor de `server/README.md` y comprueba el puerto 8090. No uses el puerto de AIChat.
+- Sin voz: instala una voz y quita Silencio. El chat de texto sigue disponible.
+- Sin micrófono: revisa el dispositivo de entrada y que Windows permita el micrófono.
+- OCR vacío: instala el idioma español de OCR en Windows. El resumen conserva la aplicación y el título.
+- Configuración dañada: el archivo se aparta como `.bak` y se usan valores por defecto. La ventana lo avisa.
+- La base está ocupada: cierra otras copias de la aplicación y vuelve a abrirla. Las conversaciones normales no deberían perderse.

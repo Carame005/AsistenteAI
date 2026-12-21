@@ -1,0 +1,24 @@
+---
+description: Mantener actualizada la documentación de .cursor/knowledge al hacer cambios arquitectónicos o técnicos importantes (módulos, dependencias, configuración, decisiones, estructura)
+alwaysApply: false
+---
+
+# Mantenimiento de la documentación
+
+Tras un cambio arquitectónico o técnico importante, actualiza `.cursor/knowledge/`:
+
+| Tipo de cambio | Documento a actualizar |
+|---|---|
+| Funcionalidad, alcance o fase completada | `project.md` |
+| Nuevo módulo, flujo, evento, estructura de carpetas | `architecture.md` |
+| Dependencia, modelo o servicio añadido, eliminado o versionado | `dependencies.md` |
+| Decisión técnica relevante, o resolución de una decisión abierta | `decisions.md` |
+| Cualquier cambio relevante | `changelog.md` (añadir entrada con fecha) |
+
+Reglas:
+
+- Actualiza solo los documentos afectados; no reescribas los demás.
+- En `decisions.md`, al resolver una decisión abierta, muévela a "Tomadas" con su justificación real.
+- Cada dato vive en un solo documento; los demás enlazan a él en lugar de repetirlo.
+- No documentes como implementado algo que solo tiene interfaz o placeholder.
+- Si el cambio afecta a interfaces, configuración o comportamiento, valora también actualizar `Plan/LocalCompanion_Plan_Maestro.md` o la documentación del propio proyecto.

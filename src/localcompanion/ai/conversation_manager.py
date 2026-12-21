@@ -1,0 +1,308 @@
+"""Orquesta un turno de conversación de texto."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from uuid import uuid4
+
+from localcompanion.ai.context_builder import ContextBuilder
+from localcompanion.ai.llm_client import GenerationParams, LLMClient, LLMError
+from localcompanion.ai.prompt_manager import PromptManager
+from localcompanion.ai.response_parser import ResponseParser, StreamingEmotionFilter
+from localcompanion.core.config import LLMSettings
+from localcompanion.core.event_bus import EventBus
+from localcompanion.core.events import (
+    AIResponseCompleted,
+    AIResponseDelta,
+    AIResponseStarted,
+    BaseEvent,
+    ErrorOccurred,
+    EventType,
+    LLMStatusChanged,
+    ScreenAnalysisCompleted,
+    UserMessage,
+)
+from localcompanion.core.logging_setup import private
+from localcompanion.core.state_manager import AppState, StateManager
+
+logger = logging.getLogger(__name__)
+
+
+class ConversationManager:
+    """Recibe mensajes, consulta al LLM y publica la respuesta."""
+
+    def __init__(
+        self,
+        bus: EventBus,
+        state: StateManager,
+        client: LLMClient,
+        settings: LLMSettings,
+        *,
+        recent_message_limit: int,
+        prompt_manager: PromptManager | None = None,
+        parser: ResponseParser | None = None,
+        memory: object | None = None,
+    ) -> None:
+        self._bus = bus
+        self._state = state
+        self._client = client
+        self._settings = settings
+        self._prompts = prompt_manager or PromptManager()
+        self._parser = parser or ResponseParser()
+        self._context = ContextBuilder(recent_message_limit)
+        self._task: asyncio.Task[None] | None = None
+        self._pending_text: str | None = None
+        self._llm_available: bool | None = None
+        self._closed = False
+        self._memory = memory
+        self._spontaneous = False
+        self.screen_summary = ""
+
+    @property
+    def pending_text(self) -> str | None:
+        return self._pending_text
+
+    @property
+    def llm_available(self) -> bool | None:
+        return self._llm_available
+
+    @property
+    def context(self) -> ContextBuilder:
+        return self._context
+
+    def start(self) -> None:
+        self._bus.subscribe(EventType.USER_MESSAGE, self._on_user_message)
+        self._bus.subscribe(EventType.SCREEN_ANALYSIS_COMPLETED, self._on_screen)
+        logger.debug("ConversationManager suscrito a USER_MESSAGE")
+
+    async def close(self) -> None:
+        self._closed = True
+        self._bus.unsubscribe(EventType.USER_MESSAGE, self._on_user_message)
+        self._bus.unsubscribe(EventType.SCREEN_ANALYSIS_COMPLETED, self._on_screen)
+        await self.cancel()
+        await self._client.aclose()
+        logger.debug("ConversationManager cerrado")
+
+    async def cancel(self) -> None:
+        task = self._task
+        if task is None or task.done():
+            logger.debug("Cancelación ignorada: no hay respuesta en curso")
+            return
+        logger.info("Cancelando la respuesta en curso")
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            logger.debug("Tarea de conversación cancelada")
+
+    async def retry(self) -> None:
+        if self._pending_text is None:
+            logger.debug("Reintento ignorado: no hay mensaje pendiente")
+            return
+        if self._task is not None and not self._task.done():
+            logger.debug("Reintento ignorado: ya hay una respuesta en curso")
+            return
+        text = self._pending_text
+        logger.info("Reintentando el mensaje pendiente")
+        self._task = asyncio.create_task(self._run_turn(text, add_user=False), name="conversation")
+
+    async def check_health(self) -> None:
+        health = await self._client.health_check()
+        if self._llm_available is health.available:
+            logger.debug("Estado del LLM sin cambios: available=%s", health.available)
+            return
+        self._llm_available = health.available
+        logger.info("LLM available=%s detail=%s", health.available, health.detail)
+        await self._bus.publish(
+            LLMStatusChanged(
+                source="conversation_manager",
+                available=health.available,
+                detail=health.detail,
+            )
+        )
+
+    def request_spontaneous(self, kind: str, context: str) -> bool:
+        """Pide un comentario breve. No lo guarda como mensaje del usuario."""
+        if self._closed:
+            return False
+        if self._task is not None and not self._task.done():
+            logger.debug("Comentario autónomo omitido: hay un turno en curso")
+            return False
+        if self._pending_text is not None:
+            logger.debug("Comentario autónomo omitido: hay un mensaje pendiente")
+            return False
+        self._spontaneous = True
+        self._task = asyncio.create_task(
+            self._run_turn(context, add_user=False, spontaneous=True, kind=kind),
+            name="conversation",
+        )
+        logger.debug("Comentario autónomo solicitado kind=%s contexto=%s", kind, private(context))
+        return True
+
+    async def cancel_spontaneous(self) -> None:
+        if not self._spontaneous:
+            return
+        await self.cancel()
+
+    def restore_messages(self, messages: list[tuple[str, str]]) -> None:
+        from localcompanion.ai.llm_client import ChatMessage
+
+        self._context.replace(
+            [ChatMessage(role=role, content=content) for role, content in messages]
+        )
+
+    async def _on_screen(self, event: BaseEvent) -> None:
+        if isinstance(event, ScreenAnalysisCompleted):
+            self.screen_summary = event.summary
+
+    async def _on_user_message(self, event: BaseEvent) -> None:
+        if not isinstance(event, UserMessage):
+            return
+        text = event.text.strip()
+        if not text:
+            logger.debug("Mensaje de usuario vacío ignorado")
+            return
+        if self._closed:
+            return
+        if self._task is not None and not self._task.done():
+            if self._spontaneous:
+                logger.info("El mensaje del usuario sustituye al comentario autónomo")
+                await self.cancel()
+            else:
+                logger.warning("Mensaje ignorado: ya hay una respuesta en curso")
+                return
+        logger.debug("Turno de usuario recibido texto=%s", private(text))
+        self._spontaneous = False
+        self._task = asyncio.create_task(self._run_turn(text, add_user=True), name="conversation")
+
+    async def _run_turn(
+        self,
+        text: str,
+        *,
+        add_user: bool,
+        spontaneous: bool = False,
+        kind: str = "",
+    ) -> None:
+        request_id = uuid4().hex
+        if add_user:
+            self._context.add("user", text)
+            if self._memory is not None:
+                self._memory.add_message("user", text)
+        if not spontaneous:
+            self._pending_text = text
+        try:
+            if self._state.state in {AppState.IDLE, AppState.LISTENING, AppState.SPEAKING}:
+                reason = "spontaneous" if spontaneous else "user_message"
+                await self._state.set_state(AppState.THINKING, reason=reason)
+            await self._bus.publish(
+                AIResponseStarted(source="conversation_manager", request_id=request_id)
+            )
+            extra = self._turn_context("" if spontaneous else text)
+            if spontaneous:
+                instruction = (
+                    f"Iniciativa autónoma ({kind or 'COMMENT'}). "
+                    "Haz un comentario corto en español sobre lo que ve el usuario. "
+                    "No des órdenes ni inventes acciones.\n"
+                    f"Contexto observado:\n{text}"
+                )
+                extra = instruction if not extra else f"{instruction}\n\n{extra}"
+            messages = self._context.build(self._prompts.system_prompt(), extra)
+            params = GenerationParams(
+                model=self._settings.model,
+                temperature=self._settings.temperature,
+                max_tokens=self._settings.max_tokens,
+            )
+            parts: list[str] = []
+            visible = StreamingEmotionFilter()
+            async for chunk in self._client.stream(messages, params):
+                parts.append(chunk)
+                shown = visible.feed(chunk)
+                if not shown:
+                    continue
+                await self._bus.publish(
+                    AIResponseDelta(
+                        source="conversation_manager",
+                        request_id=request_id,
+                        text=shown,
+                    )
+                )
+            tail = visible.finish()
+            if tail:
+                await self._bus.publish(
+                    AIResponseDelta(
+                        source="conversation_manager",
+                        request_id=request_id,
+                        text=tail,
+                    )
+                )
+            parsed = self._parser.parse("".join(parts))
+            finish = getattr(self._client, "last_finish_reason", None)
+            self._context.add("assistant", parsed.text)
+            if self._memory is not None:
+                self._memory.add_message("assistant", parsed.text)
+            if not spontaneous:
+                self._pending_text = None
+            await self._bus.publish(
+                AIResponseCompleted(
+                    source="conversation_manager",
+                    request_id=request_id,
+                    text=parsed.text,
+                    finish_reason=finish if isinstance(finish, str) else None,
+                    cancelled=False,
+                    emotion=parsed.emotion.value,
+                )
+            )
+            logger.info("Respuesta completada request_id=%s", request_id)
+        except asyncio.CancelledError:
+            await self._bus.publish(
+                AIResponseCompleted(
+                    source="conversation_manager",
+                    request_id=request_id,
+                    text="",
+                    finish_reason="cancelled",
+                    cancelled=True,
+                )
+            )
+            logger.info("Respuesta cancelada request_id=%s", request_id)
+            raise
+        except LLMError as exc:
+            logger.error("Fallo del LLM request_id=%s: %s", request_id, exc)
+            await self._bus.publish(
+                ErrorOccurred(
+                    source="conversation_manager",
+                    message=str(exc),
+                    error_type=type(exc).__name__,
+                    origin="llm",
+                )
+            )
+        except Exception as exc:
+            logger.exception("Error inesperado en el turno request_id=%s", request_id)
+            await self._bus.publish(
+                ErrorOccurred(
+                    source="conversation_manager",
+                    message=str(exc),
+                    error_type=type(exc).__name__,
+                    origin="conversation",
+                )
+            )
+        finally:
+            self._spontaneous = False
+            if self._state.state is AppState.THINKING:
+                await self._state.set_state(AppState.IDLE, reason="turn_finished")
+
+    def _turn_context(self, user_text: str) -> str | None:
+        parts: list[str] = []
+        if self.screen_summary:
+            parts.append(
+                "Contexto de pantalla reciente, puede estar desfasado. "
+                "Úsalo solo si ayuda a responder:\n" + self.screen_summary
+            )
+        memory = self._memory
+        if memory is not None:
+            recalled = memory.relevant(user_text)
+            if recalled:
+                parts.append("Recuerdos relevantes:\n" + "\n".join(recalled))
+        if not parts:
+            return None
+        return "\n\n".join(parts)

@@ -1,0 +1,1 @@
+"""Personalidad y emoción simulada."""

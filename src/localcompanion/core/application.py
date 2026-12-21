@@ -1,0 +1,421 @@
+"""Ciclo de vida de la aplicación."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+
+from localcompanion.ai.conversation_manager import ConversationManager
+from localcompanion.ai.llamacpp_client import LlamaCppClient
+from localcompanion.ai.llm_client import LLMClient
+from localcompanion.ai.prompt_manager import PromptManager
+from localcompanion.behavior.behavior_manager import BehaviorManager
+from localcompanion.behavior.behavior_state import apply_behavior_state, load_behavior_state
+from localcompanion.core.config import DEFAULT_CONFIG_PATH, Settings, load_settings
+from localcompanion.core.event_bus import EventBus
+from localcompanion.core.logging_setup import (
+    install_asyncio_exception_handler,
+    setup_logging,
+    shutdown_logging,
+)
+from localcompanion.core.paths import resource_path
+from localcompanion.core.scheduler import Scheduler
+from localcompanion.core.state_manager import AppState, StateManager
+from localcompanion.memory.database import Database
+from localcompanion.memory.memory_manager import MemoryManager
+from localcompanion.perception.audio_listener import AudioListener
+from localcompanion.perception.change_detector import ChangeDetector
+from localcompanion.perception.ocr.base import OcrEngine
+from localcompanion.perception.ocr.windows_ocr import WindowsOcrEngine
+from localcompanion.perception.perception_state import (
+    apply_perception_state,
+    load_perception_state,
+)
+from localcompanion.perception.screen_analyzer import ScreenAnalyzer
+from localcompanion.perception.screen_capture import ScreenCapture
+from localcompanion.perception.screen_watcher import ScreenWatcher
+from localcompanion.perception.window_info import WindowReader
+from localcompanion.personality.emotion_manager import EmotionManager
+from localcompanion.personality.personality_engine import load_personality
+from localcompanion.voice.engines.base_engine import TTSBackend
+from localcompanion.voice.engines.piper_engine import PiperEngine
+from localcompanion.voice.playback.audio_player import AudioPlayer
+from localcompanion.voice.speech_input import SpeechInputManager
+from localcompanion.voice.stt.stt_engine import FasterWhisperEngine, STTEngine
+from localcompanion.voice.stt.vad_engine import VADEngine
+from localcompanion.voice.voice_installer import VoiceInstaller
+from localcompanion.voice.voice_library import VoiceLibrary
+from localcompanion.voice.voice_manager import VoiceManager
+from localcompanion.voice.voice_preview import VoicePreview
+from localcompanion.voice.voice_state import apply_voice_state, load_voice_state
+
+logger = logging.getLogger(__name__)
+
+SHUTDOWN_TIMEOUT_SECONDS = 5.0
+
+
+class Application:
+    """Arranca el núcleo, permite pausar y cierra los recursos en orden."""
+
+    def __init__(
+        self,
+        config_path: Path | str = DEFAULT_CONFIG_PATH,
+        *,
+        llm_client: LLMClient | None = None,
+        tts_engine: TTSBackend | None = None,
+        audio_player: AudioPlayer | None = None,
+        stt_engine: STTEngine | None = None,
+        audio_listener: AudioListener | None = None,
+        vad_engine: VADEngine | None = None,
+        screen_capture: ScreenCapture | None = None,
+        ocr_engine: OcrEngine | None = None,
+        window_reader: WindowReader | None = None,
+    ) -> None:
+        given = Path(config_path)
+        self.config_path = given if given.is_absolute() else resource_path(str(given))
+        self.settings: Settings | None = None
+        self.bus: EventBus | None = None
+        self.state: StateManager | None = None
+        self.scheduler: Scheduler | None = None
+        self.conversation: ConversationManager | None = None
+        self.emotions: EmotionManager | None = None
+        self.voice: VoiceManager | None = None
+        self.voice_library: VoiceLibrary | None = None
+        self.voice_installer: VoiceInstaller | None = None
+        self.voice_preview: VoicePreview | None = None
+        self.audio_player: AudioPlayer | None = None
+        self.speech: SpeechInputManager | None = None
+        self.screen_watcher: ScreenWatcher | None = None
+        self.memory: MemoryManager | None = None
+        self.behavior: BehaviorManager | None = None
+        self.startup_notices: list[str] = []
+        self._llm_client = llm_client
+        self._tts_engine = tts_engine
+        self._audio_player = audio_player
+        self._stt_engine = stt_engine
+        self._audio_listener = audio_listener
+        self._vad_engine = vad_engine
+        self._screen_capture = screen_capture
+        self._ocr_engine = ocr_engine
+        self._window_reader = window_reader
+        self._stop = asyncio.Event()
+        self._started = False
+        self._shutting_down = False
+
+    async def start(self) -> None:
+        if self._started:
+            logger.debug("Application.start ignorado: ya estaba iniciada")
+            return
+
+        self.startup_notices = []
+        self.settings = load_settings(self.config_path, self.startup_notices)
+        voice_state = load_voice_state(notices=self.startup_notices)
+        self.settings = self.settings.model_copy(
+            update={"voice": apply_voice_state(self.settings.voice, voice_state)}
+        )
+        perception_state = load_perception_state(notices=self.startup_notices)
+        self.settings = self.settings.model_copy(
+            update={
+                "perception": apply_perception_state(self.settings.perception, perception_state)
+            }
+        )
+        behavior_state = load_behavior_state(notices=self.startup_notices)
+        initiative_enabled = apply_behavior_state(
+            self.settings.behavior.autonomous_actions_enabled,
+            behavior_state,
+        )
+        memory_enabled = self.settings.memory.enabled
+        if perception_state.memory_enabled is not None:
+            memory_enabled = perception_state.memory_enabled
+        setup_logging(self.settings.logging)
+        install_asyncio_exception_handler(asyncio.get_running_loop())
+        logger.info("Arrancando %s", self.settings.app.name)
+        logger.debug("Ruta de configuración: %s", self.config_path)
+
+        self.bus = EventBus()
+        self.bus.start()
+        self.state = StateManager(self.bus)
+        self.scheduler = Scheduler(self.bus, is_paused=self._is_paused)
+        client = self._llm_client or LlamaCppClient(self.settings.llm)
+        personality = load_personality(resource_path("config", "personality.yaml"))
+        prompts = PromptManager(personality.prompt_fragments())
+        try:
+            database = Database(self.settings.memory.database_path)
+            self.memory = MemoryManager(
+                database,
+                enabled=memory_enabled,
+                recent_limit=self.settings.memory.recent_message_limit,
+            )
+            stored = self.memory.preference("memory_enabled")
+            if perception_state.memory_enabled is None and stored is not None:
+                self.memory.enabled = stored == "true"
+            self.memory.start_session()
+        except Exception:
+            logger.exception("No se pudo abrir la memoria; la sesión seguirá sin persistencia")
+            self.startup_notices.append(
+                "No se pudo abrir la memoria. Esta sesión puede no guardarse."
+            )
+            self.memory = None
+        self.conversation = ConversationManager(
+            self.bus,
+            self.state,
+            client,
+            self.settings.llm,
+            recent_message_limit=self.settings.memory.recent_message_limit,
+            prompt_manager=prompts,
+            memory=self.memory,
+        )
+        if self.memory is not None:
+            self.conversation.restore_messages(self.memory.recent_messages())
+        self.conversation.start()
+        try:
+            library = VoiceLibrary(self.settings.voice.voices_dir)
+            library.scan()
+            engine = self._tts_engine or PiperEngine(library)
+            player = self._audio_player or AudioPlayer(
+                volume=self.settings.voice.volume,
+                device=self.settings.voice.output_device,
+            )
+            self.voice_library = library
+            self.audio_player = player
+            self.voice_installer = VoiceInstaller(
+                library,
+                max_download_mb=self.settings.voice.max_download_mb,
+            )
+            self.voice_preview = VoicePreview(library, engine, player)
+            self.voice = VoiceManager(
+                self.bus,
+                self.state,
+                engine,
+                player,
+                enabled=self.settings.voice.enabled,
+                active_voice_id=self.settings.voice.active_voice_id,
+                speech_rate=self.settings.voice.speech_rate,
+                muted=voice_state.muted,
+                is_paused=self._is_paused,
+            )
+            self.voice.start()
+        except Exception:
+            logger.exception("No se pudo iniciar la voz; el chat de texto sigue activo")
+            self.startup_notices.append("La voz no está disponible. El chat de texto sigue activo.")
+            self.voice = None
+        try:
+            listener = self._audio_listener or AudioListener(
+                enabled=self.settings.stt.enabled,
+                max_record_seconds=self.settings.stt.max_record_seconds,
+                device=self.settings.stt.input_device,
+                is_paused=self._is_paused,
+            )
+            stt = self._stt_engine or FasterWhisperEngine(
+                model=self.settings.stt.model,
+                device=self.settings.stt.device,
+                compute_type=self.settings.stt.compute_type,
+                language=self.settings.stt.language,
+                models_dir=self.settings.stt.models_dir,
+            )
+            self.speech = SpeechInputManager(
+                self.bus,
+                self.state,
+                listener,
+                self._vad_engine or VADEngine(),
+                stt,
+                voice=self.voice,
+                review_before_send=self.settings.stt.review_before_send,
+                interrupt_tts=self.settings.stt.interrupt_tts,
+                listen_mode=self.settings.stt.listen_mode,
+                cancel_response=self.conversation.cancel,
+            )
+        except Exception:
+            logger.exception("No se pudo iniciar el micrófono")
+            self.startup_notices.append(
+                "El micrófono no está disponible. Puedes seguir escribiendo."
+            )
+            self.speech = None
+        self.emotions = EmotionManager(
+            self.bus,
+            decay_seconds=self.settings.avatar.emotion_decay_seconds,
+            talking_hold_ms=self.settings.avatar.talking_hold_ms,
+            voice_drives_talking=lambda: self.voice is not None and self.voice.can_speak,
+        )
+        self.emotions.start()
+        try:
+            watcher = ScreenWatcher(
+                self.bus,
+                self._screen_capture or ScreenCapture(),
+                ChangeDetector(self.settings.perception.change_threshold),
+                ScreenAnalyzer(
+                    self.bus,
+                    self.state,
+                    self._ocr_engine or WindowsOcrEngine(self.settings.perception.ocr_language),
+                    summary_max_chars=self.settings.perception.summary_max_chars,
+                    still_allowed=lambda: (
+                        self.screen_watcher is not None and self.screen_watcher.still_allowed()
+                    ),
+                ),
+                self._window_reader or WindowReader(),
+                enabled=self.settings.perception.screen_observation_enabled,
+                excluded_applications=self.settings.perception.excluded_applications,
+                analyze_on_significant_change=self.settings.perception.analyze_on_significant_change,
+                save_screenshots=self.settings.perception.save_screenshots,
+                is_paused=self._is_paused,
+            )
+            self.screen_watcher = watcher
+            self.scheduler.every(
+                "screen-watch",
+                self.settings.perception.capture_interval_seconds,
+                watcher.tick,
+            )
+        except Exception:
+            logger.exception("No se pudo iniciar la observación de pantalla")
+            self.startup_notices.append("La observación de pantalla no está disponible.")
+            self.screen_watcher = None
+        conversation = self.conversation
+        self.behavior = BehaviorManager(
+            self.bus,
+            self.state,
+            self.settings.behavior,
+            initiative_enabled=initiative_enabled,
+            observation_enabled=lambda: (
+                self.screen_watcher is not None and self.screen_watcher.enabled
+            ),
+            request_comment=conversation.request_spontaneous,
+            cancel_comment=conversation.cancel_spontaneous,
+        )
+        self.behavior.start()
+        self.scheduler.every(
+            "llm-health",
+            self.settings.llm.health_check_interval_seconds,
+            self.conversation.check_health,
+            run_when_paused=True,
+        )
+        await self.state.set_state(AppState.IDLE, reason="startup")
+        await self.conversation.check_health()
+        self._started = True
+        self._stop.clear()
+        logger.info("Aplicación en estado %s", self.state.state)
+
+    async def pause(self) -> None:
+        state = self._require_state()
+        logger.debug("Solicitud de pausa")
+        await state.pause()
+
+    async def resume(self) -> None:
+        state = self._require_state()
+        logger.debug("Solicitud de reanudación")
+        await state.resume()
+
+    async def run_forever(self) -> None:
+        await self.start()
+        logger.debug("Esperando señal de parada")
+        try:
+            await self._stop.wait()
+        except asyncio.CancelledError:
+            logger.info("Ejecución cancelada")
+            raise
+        finally:
+            await self.shutdown()
+
+    def request_stop(self) -> None:
+        logger.debug("Parada solicitada")
+        self._stop.set()
+
+    async def wait_until_stopped(self) -> None:
+        await self._stop.wait()
+
+    async def shutdown(self) -> None:
+        if self._shutting_down:
+            logger.debug("shutdown ignorado: ya estaba en curso")
+            return
+        if not self._started:
+            logger.debug("shutdown ignorado: la aplicación no llegó a arrancar")
+            return
+
+        self._shutting_down = True
+        logger.info("Apagando la aplicación")
+        state = self.state
+        scheduler = self.scheduler
+        bus = self.bus
+
+        if state is not None and state.state is not AppState.SHUTTING_DOWN:
+            try:
+                await state.set_state(AppState.SHUTTING_DOWN, reason="shutdown")
+            except Exception:
+                logger.exception("No se pudo marcar el estado SHUTTING_DOWN")
+
+        if self.emotions is not None:
+            try:
+                await self.emotions.close()
+            except Exception:
+                logger.exception("Error al cerrar el gestor de emociones")
+
+        if self.speech is not None:
+            try:
+                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                    await self.speech.close()
+            except TimeoutError:
+                logger.error("Timeout al cerrar la entrada de voz")
+            except Exception:
+                logger.exception("Error al cerrar la entrada de voz")
+
+        if self.voice is not None:
+            try:
+                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                    await self.voice.close()
+            except TimeoutError:
+                logger.error("Timeout al cerrar la voz")
+            except Exception:
+                logger.exception("Error al cerrar la voz")
+
+        if self.voice_installer is not None:
+            try:
+                await self.voice_installer.aclose()
+            except Exception:
+                logger.exception("Error al cerrar el instalador de voces")
+
+        if self.behavior is not None:
+            try:
+                self.behavior.close()
+            except Exception:
+                logger.exception("Error al cerrar la iniciativa")
+
+        if self.conversation is not None:
+            try:
+                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                    await self.conversation.close()
+            except TimeoutError:
+                logger.error("Timeout al cerrar la conversación")
+            except Exception:
+                logger.exception("Error al cerrar la conversación")
+
+        if self.memory is not None:
+            try:
+                self.memory.close()
+            except Exception:
+                logger.exception("Error al cerrar la memoria")
+
+        if scheduler is not None:
+            try:
+                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                    await scheduler.shutdown()
+            except TimeoutError:
+                logger.error("Timeout al apagar el scheduler")
+
+        if bus is not None:
+            try:
+                await bus.close(drain_timeout=SHUTDOWN_TIMEOUT_SECONDS)
+            except Exception:
+                logger.exception("Error al cerrar el EventBus")
+
+        self._started = False
+        self._stop.set()
+        logger.info("Aplicación apagada")
+        shutdown_logging()
+
+    def _is_paused(self) -> bool:
+        return self.state is not None and self.state.is_paused
+
+    def _require_state(self) -> StateManager:
+        if self.state is None:
+            raise RuntimeError("La aplicación no está iniciada")
+        return self.state
