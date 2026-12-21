@@ -117,6 +117,7 @@ class FasterWhisperEngine(STTEngine):
             self._models_dir.mkdir(parents=True, exist_ok=True)
             logger.info("Cargando STT %s en %s", self._model_name, self._device)
             self._model = await asyncio.to_thread(self._load_sync)
+            logger.info("STT listo %s", self._model_name)
 
     async def transcribe(self, samples: np.ndarray) -> Transcription:
         await self.load()

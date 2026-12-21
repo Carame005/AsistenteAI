@@ -60,7 +60,7 @@ Para tiny-voca-es, instala eSpeak NG 1.52.0 y deja `espeak-ng` en el PATH (`espe
 
 ## Micrófono
 
-El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. «Escucha continua» deja el micrófono abierto: cuando dejas de hablar unos 1,5 segundos, lo que dijiste se envía solo. Un ruido muy corto, una tos o un bostezo no se envían. Mientras Airi responde, deja de escuchar para no pillarse a sí misma. La primera activación descarga el modelo `large-v3-turbo` a `models/stt`, unos 800 MB. Si la transcripción va lenta, cambia `stt.model` a `small` en `config/settings.yaml`. En el modo de pulsar, si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
+El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. «Escucha continua» deja el micrófono abierto: cuando dejas de hablar unos 1,5 segundos, lo que dijiste se envía solo. Un ruido muy corto, una tos o un bostezo no se envían. Mientras Airi responde, deja de escuchar para no pillarse a sí misma. La primera activación descarga el modelo `large-v3-turbo` a `models/stt`, unos 800 MB. Espera a que termine: hasta entonces el micrófono todavía no escucha. Si la transcripción va lenta, cambia `stt.model` a `small` en `config/settings.yaml`. En el modo de pulsar, si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
 
 ## Pantalla
 
@@ -81,7 +81,7 @@ Memoria muestra los recuerdos. Puedes añadirlos, corregirlos, borrarlos o desac
 - LLM desconectado: arranca el servidor de `server/README.md` y comprueba el puerto 8090. No uses el puerto de AIChat.
 - Respuestas vacías o Airi callada: reinicia el servidor del modelo para que arranque con `--reasoning off`. Si `config/settings.yaml` conserva esperas antiguas, los valores nuevos de la sección Pantalla e Iniciativa no se aplican solos.
 - Sin voz: instala una voz y quita Silencio. El chat de texto sigue disponible.
-- Sin micrófono: revisa el dispositivo de entrada y que Windows permita el micrófono.
+- Sin micrófono: revisa el dispositivo de entrada y que Windows permita el micrófono. La primera vez, espera a que el log muestre `STT listo` antes de hablar.
 - La transcripción tarda o entiende mal: la primera activación baja `large-v3-turbo`. Si el equipo va justo, pon `stt.model: small` en `config/settings.yaml` y vuelve a abrir la aplicación.
 - OCR vacío: instala el idioma español de OCR en Windows. El resumen conserva la aplicación y el título.
 - Configuración dañada: el archivo se aparta como `.bak` y se usan valores por defecto. La ventana lo avisa.

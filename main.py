@@ -89,16 +89,16 @@ async def _run(qt_app: QApplication) -> None:
         nonlocal model_notice_shown
         if companion.speech is None:
             return
+        if enabled and not model_notice_shown:
+            model_notice_shown = True
+            QMessageBox.information(
+                window,
+                "Micrófono",
+                "La primera vez se descargará el modelo de transcripción a models/stt.",
+            )
 
         async def apply() -> None:
-            nonlocal model_notice_shown
-            if enabled and not model_notice_shown:
-                model_notice_shown = True
-                QMessageBox.information(
-                    window,
-                    "Micrófono",
-                    "La primera vez se descargará el modelo de transcripción a models/stt.",
-                )
+            if enabled:
                 try:
                     await companion.speech.prepare_model()
                 except Exception:
