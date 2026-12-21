@@ -89,6 +89,8 @@ class VoiceLibrary:
             raise VoiceLibraryError(f"perfil inválido ({exc})") from exc
         if not _ID.match(profile.id):
             raise VoiceLibraryError(f"id no válido: {profile.id}")
+        if profile.engine == "tiny_voca" and not profile.voice_id:
+            raise VoiceLibraryError("una voz tiny_voca necesita voice_id (F2 o M2)")
         for relative in (profile.model_path, profile.config_path, profile.preview_path):
             if not relative:
                 continue

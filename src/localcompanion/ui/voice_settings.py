@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from localcompanion.core.application import Application
 from localcompanion.voice.playback.audio_player import list_output_devices
-from localcompanion.voice.voice_installer import VoiceInstallError
+from localcompanion.voice.voice_installer import VoiceInstallError, detect_local_format
 from localcompanion.voice.voice_library import VoiceLibraryError
 from localcompanion.voice.voice_state import VoiceState, save_voice_state
 
@@ -228,10 +229,52 @@ class VoiceSettingsDialog(QDialog):
         if not config:
             return
         try:
-            installer.import_local(Path(model), Path(config))
+            detected = detect_local_format(Path(config))
+            if detected.engine == "tiny_voca":
+                self._import_tiny_voca(installer, Path(model), Path(config), detected.voices)
+            else:
+                installer.import_local(Path(model), Path(config))
             self._reload()
-        except VoiceInstallError as exc:
+        except Exception as exc:
+            logger.exception("Importación de voz fallida")
             QMessageBox.warning(self, "Voz", str(exc))
+
+    def _import_tiny_voca(
+        self, installer, model: Path, config: Path, voices: tuple[str, ...]
+    ) -> None:
+        labels = {"F2": "F2 (mujer)", "M2": "M2 (hombre)"}
+        choices = [labels.get(voice, voice) for voice in voices]
+        if len(voices) > 1:
+            choices.append("Ambas")
+        choice, accepted = QInputDialog.getItem(
+            self,
+            "Voz tiny-voca",
+            "Elige la voz interna",
+            choices,
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        selected = list(voices) if choice == "Ambas" else [voices[choices.index(choice)]]
+        library = self._app.voice_library
+        for speaker in selected:
+            voice_id = f"{model.name.removesuffix('.onnx')}-{speaker.lower()}"
+            overwrite = False
+            if library is not None and library.get(voice_id) is not None:
+                again = QMessageBox.question(
+                    self, "Voz", f"La voz {voice_id} ya existe. ¿Sobrescribir?"
+                )
+                overwrite = again == QMessageBox.StandardButton.Yes
+                if not overwrite:
+                    continue
+            installer.import_local(
+                model,
+                config,
+                voice_id=voice_id,
+                overwrite=overwrite,
+                internal_voice=speaker,
+            )
 
     def _delete(self) -> None:
         voice_id = self._selected_id()

@@ -9,6 +9,10 @@ import numpy as np
 from localcompanion.voice.models.voice_profile import VoiceProfile
 
 
+class TTSUnavailableError(RuntimeError):
+    """El motor no puede sintetizar. El fallo es recuperable: el chat sigue."""
+
+
 class TTSBackend(ABC):
     """Motor de síntesis sustituible."""
 

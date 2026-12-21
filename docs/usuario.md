@@ -48,6 +48,8 @@ La primera vez aparece un asistente. Puedes omitir cualquier paso:
 
 El botón Voz lista las voces instaladas, permite probarlas e instalar una desde un archivo local o desde `rhasspy/piper-voices`. La descarga solo ocurre si aceptas la ficha y la licencia. Silencio corta el audio y deja el chat de texto.
 
+Para tiny-voca-es, instala eSpeak NG 1.52.0 y deja `espeak-ng` en el PATH (`espeak-ng --version` debe mostrar 1.52.0). Descarga `tiny-voca-es.onnx` y `tiny-voca-es.json`. En Voz, pulsa Importar archivos, elige primero el `.onnx` y después el `.json`, y selecciona F2, M2 o ambas. Quedan como `tiny-voca-es-f2` y `tiny-voca-es-m2`. Si falta eSpeak, la vista previa muestra el error y el chat de texto sigue.
+
 ## Micrófono
 
 El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. La primera activación descarga el modelo a `models/stt`. Si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.

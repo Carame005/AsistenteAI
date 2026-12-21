@@ -47,6 +47,7 @@ class LLMSettings(_Section):
 
 class VoiceSettings(_Section):
     enabled: bool = True
+    # Se conserva por compatibilidad. El motor lo elige el perfil de la voz activa.
     tts_engine: str = "piper"
     voices_dir: Path = Path("voices")
     active_voice_id: str | None = None

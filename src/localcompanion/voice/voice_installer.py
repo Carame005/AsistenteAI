@@ -30,6 +30,14 @@ class VoiceInstallError(Exception):
 
 
 @dataclass(frozen=True)
+class LocalVoiceFormat:
+    """Formato detectado en el JSON que acompaña a un modelo local."""
+
+    engine: str
+    voices: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class RemoteVoiceInfo:
     key: str
     name: str
@@ -70,11 +78,22 @@ class VoiceInstaller:
         *,
         voice_id: str | None = None,
         overwrite: bool = False,
+        internal_voice: str | None = None,
     ) -> VoiceProfile:
         model_path = Path(model_path)
         config_path = Path(config_path)
         if model_path.suffix.lower() != ".onnx" or not model_path.is_file():
             raise VoiceInstallError("El modelo debe ser un archivo .onnx existente")
+        detected = detect_local_format(config_path)
+        if detected.engine == "tiny_voca":
+            return self._import_tiny_voca(
+                model_path,
+                config_path,
+                detected,
+                voice_id=voice_id,
+                overwrite=overwrite,
+                internal_voice=internal_voice,
+            )
         if not config_path.name.endswith(".onnx.json") or not config_path.is_file():
             raise VoiceInstallError("La configuración debe ser un archivo .onnx.json existente")
         _validate_piper_config(config_path.read_text(encoding="utf-8"))
@@ -105,6 +124,48 @@ class VoiceInstaller:
         _write_profile(folder, profile)
         self._library.scan()
         logger.info("Voz importada: %s", chosen)
+        return profile
+
+    def _import_tiny_voca(
+        self,
+        model_path: Path,
+        config_path: Path,
+        detected: LocalVoiceFormat,
+        *,
+        voice_id: str | None,
+        overwrite: bool,
+        internal_voice: str | None,
+    ) -> VoiceProfile:
+        speaker = internal_voice or detected.voices[0]
+        if speaker not in detected.voices:
+            raise VoiceInstallError(f"La voz interna {speaker} no está en el modelo")
+        chosen = voice_id or f"{model_path.name.removesuffix('.onnx')}-{speaker.lower()}"
+        if not _KEY.match(chosen):
+            raise VoiceInstallError(f"Id de voz no válido: {chosen}")
+        self._ensure_writable(chosen, overwrite)
+        folder = self._library.voice_dir(chosen)
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(model_path, folder / "model.onnx")
+        shutil.copy2(config_path, folder / "model.json")
+        size = (folder / "model.onnx").stat().st_size + (folder / "model.json").stat().st_size
+        profile = VoiceProfile(
+            id=chosen,
+            name=f"tiny-voca-es {speaker}",
+            engine="tiny_voca",
+            language="es_ES",
+            model_id="tiny-voca-es",
+            voice_id=speaker,
+            model_path="model.onnx",
+            config_path="model.json",
+            preview_path=None,
+            source_url="https://huggingface.co/marcosmaceo/tiny-voca-es",
+            license="Apache-2.0",
+            attribution="marcosmaceo/tiny-voca-es (fork de n4ze3m/tiny-voca)",
+            size_bytes=size,
+        )
+        _write_profile(folder, profile)
+        self._library.scan()
+        logger.info("Voz tiny-voca importada: %s (%s)", chosen, speaker)
         return profile
 
     async def inspect_remote(self, key: str) -> RemoteVoiceInfo:
@@ -211,6 +272,34 @@ def _write_profile(folder: Path, profile: VoiceProfile) -> None:
     )
 
 
+def detect_local_format(config_path: Path) -> LocalVoiceFormat:
+    """Distingue un JSON de Piper de uno de tiny-voca. No copia nada."""
+    config_path = Path(config_path)
+    if not config_path.is_file():
+        raise VoiceInstallError("La configuración debe ser un archivo JSON existente")
+    try:
+        loaded = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise VoiceInstallError("El JSON de la voz no es válido") from exc
+    if not isinstance(loaded, dict):
+        raise VoiceInstallError("El JSON de la voz no tiene un formato conocido")
+    if "audio" in loaded:
+        return LocalVoiceFormat(engine="piper")
+    symbols = loaded.get("symbols")
+    voices = loaded.get("voices")
+    sample_rate = loaded.get("sample_rate")
+    if (
+        isinstance(symbols, list)
+        and symbols
+        and isinstance(voices, list)
+        and voices
+        and all(isinstance(item, str) and item for item in voices)
+        and isinstance(sample_rate, int)
+    ):
+        return LocalVoiceFormat(engine="tiny_voca", voices=tuple(voices))
+    raise VoiceInstallError("El JSON no es de Piper ni de tiny-voca")
+
+
 def _validate_piper_config(text: str) -> None:
     try:
         loaded = json.loads(text)
@@ -284,8 +373,10 @@ async def _download(client: httpx.AsyncClient, url: str, target: Path, max_bytes
 
 # La biblioteca valida rutas al escanear; se reexporta el error para la UI.
 __all__ = [
+    "LocalVoiceFormat",
     "RemoteVoiceInfo",
     "VoiceInstallError",
     "VoiceInstaller",
     "VoiceLibraryError",
+    "detect_local_format",
 ]

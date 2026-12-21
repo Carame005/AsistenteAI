@@ -39,7 +39,7 @@ from localcompanion.perception.window_info import WindowReader
 from localcompanion.personality.emotion_manager import EmotionManager
 from localcompanion.personality.personality_engine import load_personality
 from localcompanion.voice.engines.base_engine import TTSBackend
-from localcompanion.voice.engines.piper_engine import PiperEngine
+from localcompanion.voice.engines.engine_router import create_tts_backend
 from localcompanion.voice.playback.audio_player import AudioPlayer
 from localcompanion.voice.speech_input import SpeechInputManager
 from localcompanion.voice.stt.stt_engine import FasterWhisperEngine, STTEngine
@@ -172,7 +172,7 @@ class Application:
         try:
             library = VoiceLibrary(self.settings.voice.voices_dir)
             library.scan()
-            engine = self._tts_engine or PiperEngine(library)
+            engine = self._tts_engine or create_tts_backend(library)
             player = self._audio_player or AudioPlayer(
                 volume=self.settings.voice.volume,
                 device=self.settings.voice.output_device,

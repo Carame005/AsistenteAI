@@ -9,6 +9,7 @@ dependencies = [
     "httpx>=0.29.0",
     "mss>=10.2.0",
     "numpy>=2.5.5",
+    "onnxruntime>=1.17",
     "piper-tts>=1.9.2",
     "pydantic>=2.14.4",
     "pyside6>=6.12.1",
@@ -43,6 +44,7 @@ packages = ["src/localcompanion"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+extend-exclude = ["src/localcompanion/voice/engines/tiny_voca_frontend"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC"]

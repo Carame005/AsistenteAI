@@ -2,7 +2,7 @@
 
 Compañero virtual de escritorio local-first para Windows 11. El alcance y la arquitectura están en [Plan/LocalCompanion_Plan_Maestro.md](Plan/LocalCompanion_Plan_Maestro.md).
 
-Estado: chat de texto, personalidad, avatar PNG, voz, observación de pantalla, memoria e iniciativa. La observación y la iniciativa vienen desactivadas. La conversación real requiere el servidor descrito en [server/README.md](server/README.md). El modelo se descarga con `server\install-llm.bat`. Si el servidor no está en marcha, la ventana muestra el LLM como desconectado y la aplicación sigue abierta. Las voces se instalan desde el diálogo "Voz". El micrófono viene desactivado; al activarlo por primera vez se descarga el modelo de transcripción a `models/stt`.
+Estado: chat de texto, personalidad, avatar PNG, voz, observación de pantalla, memoria e iniciativa. La observación y la iniciativa vienen desactivadas. La conversación real requiere el servidor descrito en [server/README.md](server/README.md). El modelo se descarga con `server\install-llm.bat`. Si el servidor no está en marcha, la ventana muestra el LLM como desconectado y la aplicación sigue abierta. Las voces se instalan desde el diálogo "Voz". tiny-voca-es, además, necesita eSpeak NG 1.52.0 en el PATH. El micrófono viene desactivado; al activarlo por primera vez se descarga el modelo de transcripción a `models/stt`.
 
 La guía de uso está en [docs/usuario.md](docs/usuario.md). El consumo medido está en [docs/rendimiento.md](docs/rendimiento.md).
 
