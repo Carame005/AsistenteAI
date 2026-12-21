@@ -74,6 +74,7 @@ def test_project_settings_file_loads() -> None:
     assert settings.voice.enabled is True
     assert settings.stt.enabled is False
     assert settings.stt.listen_mode == "push_to_talk"
+    assert settings.stt.silence_seconds == 2.0
     assert settings.behavior.autonomous_actions_enabled is False
     assert settings.perception.force_analysis_seconds == 60
     assert settings.behavior.global_cooldown_seconds == 60

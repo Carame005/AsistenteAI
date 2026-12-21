@@ -39,6 +39,7 @@ stt:
   models_dir: models/stt
   input_device: null
   listen_mode: push_to_talk
+  silence_seconds: 2.0
   max_record_seconds: 30
   review_before_send: true
   interrupt_tts: true

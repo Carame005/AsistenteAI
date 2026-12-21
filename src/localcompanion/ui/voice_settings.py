@@ -27,7 +27,7 @@ from localcompanion.core.application import Application
 from localcompanion.voice.playback.audio_player import list_input_devices, list_output_devices
 from localcompanion.voice.voice_installer import VoiceInstallError, detect_local_format
 from localcompanion.voice.voice_library import VoiceLibraryError
-from localcompanion.voice.voice_state import VoiceState, save_voice_state
+from localcompanion.voice.voice_state import VoiceState, load_voice_state, save_voice_state
 
 logger = logging.getLogger(__name__)
 
@@ -328,6 +328,7 @@ class VoiceSettingsDialog(QDialog):
         if self._app.speech is not None:
             self._app.speech.set_input_device(microphone)
         muted = self._app.voice.muted if self._app.voice is not None else False
+        previous = load_voice_state()
         save_voice_state(
             VoiceState(
                 active_voice_id=voice.active_voice_id,
@@ -335,6 +336,7 @@ class VoiceSettingsDialog(QDialog):
                 volume=voice.volume,
                 output_device=voice.output_device,
                 input_device=microphone,
+                listen_mode=previous.listen_mode,
                 muted=muted,
             )
         )

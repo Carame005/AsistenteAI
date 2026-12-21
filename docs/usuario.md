@@ -60,7 +60,7 @@ Para tiny-voca-es, instala eSpeak NG 1.52.0 y deja `espeak-ng` en el PATH (`espe
 
 ## Micrófono
 
-El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. La primera activación descarga el modelo a `models/stt`. Si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
+El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. «Escucha continua» deja el micrófono abierto: cuando dejas de hablar unos 2 segundos, lo que dijiste se envía solo. Mientras Airi responde, deja de escuchar para no pillarse a sí misma. La primera activación descarga el modelo a `models/stt`. En el modo de pulsar, si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
 
 ## Pantalla
 

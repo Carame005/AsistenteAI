@@ -35,6 +35,8 @@ async def test_send_publishes_user_message(qtbot) -> None:
         on_cancel=lambda: None,
         on_retry=lambda: None,
         on_shutdown_all=shutdown,
+        on_listen_mode=lambda _continuous: None,
+        on_talk_press=lambda: None,
     )
     qtbot.addWidget(window)
     window.shutdown_button.click()
@@ -50,6 +52,9 @@ async def test_send_publishes_user_message(qtbot) -> None:
         text = window.history.toPlainText()
         assert re.search(r"\[\d{2}:\d{2}:\d{2}\] Tú: hola", text)
         assert re.search(r"\[\d{2}:\d{2}:\d{2}\] LocalCompanion: ", text)
+        window.continuous_box.setChecked(True)
+        assert window.talk_button.isEnabled() is False
+        assert window.listen_label.text() == "Micrófono: escucha continua"
     finally:
         window.close()
         await bus.close()

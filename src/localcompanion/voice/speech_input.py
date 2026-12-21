@@ -37,6 +37,7 @@ class SpeechInputManager:
         review_before_send: bool,
         interrupt_tts: bool,
         listen_mode: str,
+        silence_seconds: float = 2.0,
         on_review: ReviewCallback | None = None,
         cancel_response: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
@@ -49,6 +50,7 @@ class SpeechInputManager:
         self.review_before_send = review_before_send
         self.interrupt_tts = interrupt_tts
         self.listen_mode = listen_mode
+        self.silence_seconds = silence_seconds
         self._on_review = on_review
         self._cancel_response = cancel_response
         self._continuous_task: asyncio.Task[None] | None = None
@@ -100,6 +102,17 @@ class SpeechInputManager:
         audio = self._listener.stop()
         await self._handle_audio(audio)
 
+    async def set_listen_mode(self, mode: str) -> None:
+        if mode not in {"push_to_talk", "continuous"}:
+            logger.warning("Modo de escucha no válido: %s", mode)
+            return
+        self.listen_mode = mode
+        logger.info("Modo de escucha %s", mode)
+        if mode == "continuous" and self._listener.enabled:
+            await self.start_continuous()
+            return
+        await self.stop_continuous()
+
     async def start_continuous(self) -> None:
         if self._continuous_task is not None and not self._continuous_task.done():
             return
@@ -131,27 +144,45 @@ class SpeechInputManager:
     async def _continuous_loop(self) -> None:
         try:
             while not self._closed and self._listener.enabled:
+                if self._state.state in {AppState.SPEAKING, AppState.THINKING}:
+                    if self._listener.capturing:
+                        self._listener.stop()
+                    await asyncio.sleep(0.2)
+                    continue
                 if not self._listener.capturing and not self._listener.start():
                     await asyncio.sleep(0.2)
                     continue
                 await asyncio.sleep(0.3)
                 audio = self._listener.snapshot()
-                spoken = self._vad.utterance_complete(audio)
+                spoken = self._vad.utterance_complete(
+                    audio,
+                    silence_ms=int(self.silence_seconds * 1000),
+                )
                 if spoken is None:
+                    if self._vad.trim(audio) is None and len(audio) > 16000:
+                        self._listener.keep_tail(6400)
                     continue
                 self._listener.stop()
-                await self._handle_audio(spoken, already_trimmed=True)
+                await self._handle_audio(spoken, already_trimmed=True, send=True)
         except asyncio.CancelledError:
             logger.debug("Escucha continua detenida")
             raise
 
-    async def _handle_audio(self, audio: np.ndarray, *, already_trimmed: bool = False) -> None:
+    async def _handle_audio(
+        self,
+        audio: np.ndarray,
+        *,
+        already_trimmed: bool = False,
+        send: bool = False,
+    ) -> None:
         try:
             speech = audio if already_trimmed else self._vad.trim(audio)
             if speech is None or len(speech) == 0:
                 logger.debug("Audio sin voz descartado")
                 await self._return_idle("no_speech")
                 return
+            if send:
+                await self._bus.publish(UserSpeechDetected(source="speech_input"))
             result = await self._stt.transcribe(speech)
             text = result.text.strip()
             if not text:
@@ -166,7 +197,7 @@ class SpeechInputManager:
                     duration=result.duration,
                 )
             )
-            if self.review_before_send:
+            if self.review_before_send and not send:
                 if self._on_review is not None:
                     self._on_review(text)
                 await self._return_idle("review")

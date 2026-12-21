@@ -82,6 +82,18 @@ class AudioListener:
         logger.debug("Micrófono cerrado; muestras=%s", len(audio))
         return audio
 
+    def keep_tail(self, samples: int) -> None:
+        """Tira el audio viejo y deja solo el final, para no llenar el tope en silencio."""
+        with self._lock:
+            if not self._chunks:
+                return
+            audio = np.concatenate(self._chunks)
+            if len(audio) <= samples:
+                return
+            tail = audio[-samples:].copy()
+            self._chunks = [tail]
+            self._samples = len(tail)
+
     def snapshot(self) -> np.ndarray:
         with self._lock:
             if not self._chunks:

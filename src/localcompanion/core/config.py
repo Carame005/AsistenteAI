@@ -66,6 +66,7 @@ class STTSettings(_Section):
     models_dir: Path = Path("models/stt")
     input_device: int | None = None
     listen_mode: str = "push_to_talk"
+    silence_seconds: float = Field(default=2.0, gt=0)
     max_record_seconds: float = Field(default=30, gt=0)
     review_before_send: bool = True
     interrupt_tts: bool = True

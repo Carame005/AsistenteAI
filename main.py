@@ -109,6 +109,18 @@ async def _run(qt_app: QApplication) -> None:
 
         asyncio.create_task(apply(), name="speech-mic")
 
+    def listen_mode(continuous: bool) -> None:
+        if companion.speech is None:
+            return
+        mode = "continuous" if continuous else "push_to_talk"
+        current = load_voice_state()
+        save_voice_state(current.model_copy(update={"listen_mode": mode}))
+
+        async def apply() -> None:
+            await companion.speech.set_listen_mode(mode)
+
+        asyncio.create_task(apply(), name="speech-listen-mode")
+
     def observe_toggle(enabled: bool) -> None:
         if companion.screen_watcher is None:
             return
@@ -173,6 +185,7 @@ async def _run(qt_app: QApplication) -> None:
         on_talk_press=talk_press,
         on_talk_release=talk_release,
         on_mic_toggle=mic_toggle,
+        on_listen_mode=listen_mode,
         on_observation_toggle=observe_toggle,
         on_observation_settings=open_observation,
         on_memory=open_memory,
@@ -184,6 +197,8 @@ async def _run(qt_app: QApplication) -> None:
         bridge.speech_transcribed.disconnect(window.show_transcript)
     if companion.voice is not None:
         window.mute_box.setChecked(companion.voice.muted)
+    if companion.settings is not None:
+        window.set_listen_mode(companion.settings.stt.listen_mode == "continuous")
     if companion.screen_watcher is not None:
         window.observe_box.setChecked(companion.screen_watcher.enabled)
     if companion.behavior is not None:

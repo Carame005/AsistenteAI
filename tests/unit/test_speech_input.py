@@ -49,8 +49,10 @@ class FakeSTT(STTEngine):
 
 
 class FakeVAD:
-    def __init__(self, speech: bool = True) -> None:
+    def __init__(self, speech: bool = True, *, complete: bool = False) -> None:
         self.speech = speech
+        self.complete = complete
+        self.silence_ms = None
 
     def trim(self, samples: np.ndarray, sample_rate: int = 16000) -> np.ndarray | None:
         if not self.speech or len(samples) == 0:
@@ -58,6 +60,9 @@ class FakeVAD:
         return samples
 
     def utterance_complete(self, samples: np.ndarray, sample_rate: int = 16000, **kwargs):
+        self.silence_ms = kwargs.get("silence_ms")
+        if self.complete and len(samples) > 0:
+            return samples
         return None
 
 
@@ -107,8 +112,55 @@ async def _manager(
         review_before_send=review,
         interrupt_tts=True,
         listen_mode="push_to_talk",
+        silence_seconds=2.0,
     )
     return bus, state, manager, listener, opened, stt
+
+
+async def test_continuous_mode_sends_after_silence() -> None:
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    opened: list[FakeStream] = []
+    listener = _listener(True, opened)
+    vad = FakeVAD(complete=True)
+    manager = SpeechInputManager(
+        bus,
+        state,
+        listener,
+        vad,  # type: ignore[arg-type]
+        FakeSTT("qué tal"),
+        voice=None,
+        review_before_send=True,
+        interrupt_tts=True,
+        listen_mode="continuous",
+        silence_seconds=2.0,
+    )
+    messages: list[str] = []
+    done = asyncio.Event()
+
+    async def on_message(event: BaseEvent) -> None:
+        assert isinstance(event, UserMessage)
+        messages.append(event.text)
+        done.set()
+
+    bus.subscribe(EventType.USER_MESSAGE, on_message)
+    try:
+        await manager.set_enabled(True)
+        for _ in range(20):
+            if listener.capturing:
+                break
+            await asyncio.sleep(0.05)
+        assert listener.capturing
+        listener._on_audio(np.ones((1600, 1), dtype=np.float32), 1600, None, None)
+        async with asyncio.timeout(2):
+            await done.wait()
+        assert messages == ["qué tal"]
+        assert vad.silence_ms == 2000
+    finally:
+        await manager.close()
+        await bus.close()
 
 
 async def test_disabled_mic_does_not_open_stream() -> None:
@@ -230,3 +282,13 @@ def test_record_limit_caps_buffer() -> None:
     listener._on_audio(np.ones((400, 1), dtype=np.float32), 400, None, None)
     audio = listener.stop()
     assert len(audio) == 160
+
+
+def test_keep_tail_drops_old_silence() -> None:
+    opened: list[FakeStream] = []
+    listener = _listener(True, opened)
+    assert listener.start()
+    listener._on_audio(np.ones((1000, 1), dtype=np.float32), 1000, None, None)
+    listener.keep_tail(100)
+    audio = listener.snapshot()
+    assert len(audio) == 100

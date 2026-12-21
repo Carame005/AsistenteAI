@@ -115,13 +115,14 @@ class Application:
         self.settings = self.settings.model_copy(
             update={"voice": apply_voice_state(self.settings.voice, voice_state)}
         )
+        stt_update: dict[str, object] = {}
         if "input_device" in voice_state.model_fields_set:
+            stt_update["input_device"] = voice_state.input_device
+        if voice_state.listen_mode in {"push_to_talk", "continuous"}:
+            stt_update["listen_mode"] = voice_state.listen_mode
+        if stt_update:
             self.settings = self.settings.model_copy(
-                update={
-                    "stt": self.settings.stt.model_copy(
-                        update={"input_device": voice_state.input_device}
-                    )
-                }
+                update={"stt": self.settings.stt.model_copy(update=stt_update)}
             )
         perception_state = load_perception_state(notices=self.startup_notices)
         self.settings = self.settings.model_copy(
@@ -237,6 +238,7 @@ class Application:
                 review_before_send=self.settings.stt.review_before_send,
                 interrupt_tts=self.settings.stt.interrupt_tts,
                 listen_mode=self.settings.stt.listen_mode,
+                silence_seconds=self.settings.stt.silence_seconds,
                 cancel_response=self.conversation.cancel,
             )
         except Exception:
