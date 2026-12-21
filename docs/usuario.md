@@ -17,7 +17,7 @@ $env:LOCALCOMPANION_LLM_API_KEY = "la-misma-clave-del-servidor"
 uv run python main.py
 ```
 
-Para arrancar las dos cosas juntas, genera `LocalCompanion-Arrancar.exe` con `scripts/build-launcher.ps1` y ábrelo. Salen dos terminales: una del modelo y otra de la aplicación. Si aún no hay clave, el lanzador la pide y la guarda en `data/llm_api_key.txt`. «Apagar todo» cierra la aplicación y esas dos terminales.
+Para arrancar las dos cosas juntas, genera `LocalCompanion-Arrancar.exe` con `scripts/build-launcher.ps1` y ábrelo. Salen dos terminales: una del modelo y otra de la aplicación. Si aún no hay clave, el lanzador la pide y la guarda en `data/llm_api_key.txt`. «Apagar todo» cierra la aplicación y las ventanas de esas dos terminales.
 
 ## Carpeta ejecutable
 

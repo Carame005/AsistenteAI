@@ -3,7 +3,7 @@
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
-$Host.UI.RawUI.WindowTitle = "LocalCompanion"
+$Host.UI.RawUI.WindowTitle = "LocalCompanion app"
 
 uv run python main.py
 $code = $LASTEXITCODE
