@@ -28,4 +28,5 @@ voices/*
 build/
 dist/
 *.spec.bak
+/LocalCompanion-Arrancar.exe
 

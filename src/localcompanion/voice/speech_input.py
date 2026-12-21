@@ -58,6 +58,15 @@ class SpeechInputManager:
     def capturing(self) -> bool:
         return self._listener.capturing
 
+    @property
+    def input_device(self) -> int | None:
+        return self._listener.device
+
+    def set_input_device(self, device: int | None) -> None:
+        if self._listener.capturing:
+            self._listener.stop()
+        self._listener.device = device
+
     async def set_enabled(self, enabled: bool) -> None:
         self._listener.enabled = enabled
         if not enabled:

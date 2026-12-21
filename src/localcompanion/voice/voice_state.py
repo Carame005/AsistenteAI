@@ -22,6 +22,7 @@ class VoiceState(BaseModel):
     speech_rate: float | None = Field(default=None, gt=0)
     volume: float | None = Field(default=None, ge=0, le=1)
     output_device: int | None = None
+    input_device: int | None = None
     muted: bool = False
 
 

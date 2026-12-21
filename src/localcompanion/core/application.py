@@ -114,6 +114,14 @@ class Application:
         self.settings = self.settings.model_copy(
             update={"voice": apply_voice_state(self.settings.voice, voice_state)}
         )
+        if "input_device" in voice_state.model_fields_set:
+            self.settings = self.settings.model_copy(
+                update={
+                    "stt": self.settings.stt.model_copy(
+                        update={"input_device": voice_state.input_device}
+                    )
+                }
+            )
         perception_state = load_perception_state(notices=self.startup_notices)
         self.settings = self.settings.model_copy(
             update={

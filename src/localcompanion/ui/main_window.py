@@ -45,6 +45,7 @@ class ChatWindow(QMainWindow):
         on_memory: Callable[[], None] | None = None,
         on_initiative_toggle: Callable[[bool], None] | None = None,
         on_typing: Callable[[], None] | None = None,
+        on_shutdown_all: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._bridge = bridge
@@ -62,6 +63,7 @@ class ChatWindow(QMainWindow):
         self._on_memory = on_memory
         self._on_initiative_toggle = on_initiative_toggle
         self._on_typing = on_typing
+        self._on_shutdown_all = on_shutdown_all
         self._talk_held = False
         self._assistant_open = False
 
@@ -85,6 +87,7 @@ class ChatWindow(QMainWindow):
         self.observe_label = QLabel("Pantalla: apagada")
         self.observe_button = QPushButton("Exclusiones")
         self.memory_button = QPushButton("Memoria")
+        self.shutdown_button = QPushButton("Apagar todo")
         self.initiative_box = QCheckBox("Iniciativa")
         self.initiative_label = QLabel("Iniciativa: apagada")
         self.state_label = QLabel("Estado: -")
@@ -103,6 +106,7 @@ class ChatWindow(QMainWindow):
         buttons.addWidget(self.observe_button)
         buttons.addWidget(self.memory_button)
         buttons.addWidget(self.initiative_box)
+        buttons.addWidget(self.shutdown_button)
 
         status = QHBoxLayout()
         status.addWidget(self.state_label)
@@ -153,6 +157,9 @@ class ChatWindow(QMainWindow):
         self.initiative_box.toggled.connect(self._initiative_toggle)
         if self._on_initiative_toggle is None:
             self.initiative_box.setEnabled(False)
+        self.shutdown_button.clicked.connect(self._shutdown_all)
+        if self._on_shutdown_all is None:
+            self.shutdown_button.setEnabled(False)
         self.input.textEdited.connect(self._typing)
         bridge.speech_transcribed.connect(self.show_transcript)
         self.input.installEventFilter(self)
@@ -222,6 +229,10 @@ class ChatWindow(QMainWindow):
     def _open_memory(self) -> None:
         if self._on_memory is not None:
             self._on_memory()
+
+    def _shutdown_all(self) -> None:
+        if self._on_shutdown_all is not None:
+            self._on_shutdown_all()
 
     def _initiative_toggle(self, enabled: bool) -> None:
         self.initiative_label.setText("Iniciativa: activa" if enabled else "Iniciativa: apagada")

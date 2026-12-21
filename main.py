@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import subprocess
 import sys
 
 import qasync
@@ -13,7 +15,8 @@ from localcompanion.avatar.avatar_window import AvatarWindow
 from localcompanion.avatar.expression_manager import ExpressionManager
 from localcompanion.behavior.behavior_state import load_behavior_state, save_behavior_state
 from localcompanion.core.application import Application
-from localcompanion.core.paths import prepare_runtime
+from localcompanion.core.launch_session import load_launch_session
+from localcompanion.core.paths import prepare_runtime, writable_root
 from localcompanion.perception.perception_state import (
     load_perception_state,
     save_perception_state,
@@ -67,7 +70,10 @@ async def _run(qt_app: QApplication) -> None:
         if muted:
             asyncio.create_task(companion.voice.cancel(reason="mute"), name="voice-mute")
         current = load_voice_state()
-        save_voice_state(current.model_copy(update={"muted": muted}))
+        update: dict[str, object] = {"muted": muted}
+        if companion.settings is not None and "input_device" not in current.model_fields_set:
+            update["input_device"] = companion.settings.stt.input_device
+        save_voice_state(current.model_copy(update=update))
 
     model_notice_shown = False
 
@@ -128,6 +134,34 @@ async def _run(qt_app: QApplication) -> None:
         if companion.behavior is not None:
             companion.behavior.note_user_activity()
 
+    def shutdown_all() -> None:
+        answer = QMessageBox.question(
+            window,
+            "Apagar todo",
+            "Se cerrará LocalCompanion y las terminales del modelo y de la aplicación.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        session = load_launch_session()
+        script = writable_root() / "scripts" / "stop-all.ps1"
+        if session is not None and script.is_file():
+            subprocess.Popen(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(script),
+                    "-AppPid",
+                    str(os.getpid()),
+                ],
+                cwd=writable_root(),
+                creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+                close_fds=True,
+            )
+        companion.request_stop()
+
     window = ChatWindow(
         bridge,
         on_cancel=cancel,
@@ -144,6 +178,7 @@ async def _run(qt_app: QApplication) -> None:
         on_memory=open_memory,
         on_initiative_toggle=initiative_toggle,
         on_typing=typing,
+        on_shutdown_all=shutdown_all,
     )
     if companion.settings is not None and not companion.settings.stt.review_before_send:
         bridge.speech_transcribed.disconnect(window.show_transcript)

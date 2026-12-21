@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from localcompanion.core.application import Application
-from localcompanion.voice.playback.audio_player import list_output_devices
+from localcompanion.voice.playback.audio_player import list_input_devices, list_output_devices
 from localcompanion.voice.voice_installer import VoiceInstallError, detect_local_format
 from localcompanion.voice.voice_library import VoiceLibraryError
 from localcompanion.voice.voice_state import VoiceState, save_voice_state
@@ -53,6 +53,7 @@ class VoiceSettingsDialog(QDialog):
         self.volume.setRange(0.0, 1.0)
         self.volume.setSingleStep(0.05)
         self.device = QComboBox()
+        self.input_device = QComboBox()
         self.install_key = QLineEdit()
         self.install_key.setPlaceholderText("Clave, por ejemplo es_ES-davefx-medium")
         self.accept_license = QCheckBox("He leído y acepto la licencia mostrada")
@@ -80,6 +81,8 @@ class VoiceSettingsDialog(QDialog):
         layout.addWidget(self.volume)
         layout.addWidget(QLabel("Dispositivo de salida"))
         layout.addWidget(self.device)
+        layout.addWidget(QLabel("Dispositivo de entrada"))
+        layout.addWidget(self.input_device)
         layout.addWidget(self.install_key)
         layout.addWidget(self.accept_license)
         actions = QHBoxLayout()
@@ -115,6 +118,14 @@ class VoiceSettingsDialog(QDialog):
             found = self.device.findData(settings.voice.output_device)
             if found >= 0:
                 self.device.setCurrentIndex(found)
+        self.input_device.clear()
+        self.input_device.addItem("Predeterminado", None)
+        for index, name in list_input_devices():
+            self.input_device.addItem(name, index)
+        if settings.stt.input_device is not None:
+            found_input = self.input_device.findData(settings.stt.input_device)
+            if found_input >= 0:
+                self.input_device.setCurrentIndex(found_input)
         self.voice_list.clear()
         for profile in library.list_voices():
             self.voice_list.addItem(profile.id)
@@ -298,6 +309,7 @@ class VoiceSettingsDialog(QDialog):
         if settings is None:
             return
         device = self.device.currentData()
+        microphone = self.input_device.currentData()
         voice = settings.voice.model_copy(
             update={
                 "speech_rate": self.rate.value(),
@@ -306,12 +318,15 @@ class VoiceSettingsDialog(QDialog):
                 "active_voice_id": self._app.voice.active_voice_id if self._app.voice else None,
             }
         )
-        self._app.settings = settings.model_copy(update={"voice": voice})
+        stt = settings.stt.model_copy(update={"input_device": microphone})
+        self._app.settings = settings.model_copy(update={"voice": voice, "stt": stt})
         if self._app.voice is not None:
             self._app.voice.speech_rate = voice.speech_rate
         if self._app.audio_player is not None:
             self._app.audio_player.volume = voice.volume
             self._app.audio_player.device = voice.output_device
+        if self._app.speech is not None:
+            self._app.speech.set_input_device(microphone)
         muted = self._app.voice.muted if self._app.voice is not None else False
         save_voice_state(
             VoiceState(
@@ -319,6 +334,7 @@ class VoiceSettingsDialog(QDialog):
                 speech_rate=voice.speech_rate,
                 volume=voice.volume,
                 output_device=voice.output_device,
+                input_device=microphone,
                 muted=muted,
             )
         )

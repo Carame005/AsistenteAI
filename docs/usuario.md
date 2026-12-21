@@ -17,6 +17,8 @@ $env:LOCALCOMPANION_LLM_API_KEY = "la-misma-clave-del-servidor"
 uv run python main.py
 ```
 
+Para arrancar las dos cosas juntas, genera `LocalCompanion-Arrancar.exe` con `scripts/build-launcher.ps1` y ábrelo. Salen dos terminales: una del modelo y otra de la aplicación. Si aún no hay clave, el lanzador la pide y la guarda en `data/llm_api_key.txt`. «Apagar todo» cierra la aplicación y esas dos terminales.
+
 ## Carpeta ejecutable
 
 Solo para uso personal. El motor de voz Piper (`piper-tts`) es GPL-3.0-or-later. No redistribuyas la carpeta generada.
@@ -46,7 +48,7 @@ La primera vez aparece un asistente. Puedes omitir cualquier paso:
 
 ## Voz
 
-El botón Voz lista las voces instaladas, permite probarlas e instalar una desde un archivo local o desde `rhasspy/piper-voices`. La descarga solo ocurre si aceptas la ficha y la licencia. Silencio corta el audio y deja el chat de texto.
+El botón Voz lista las voces instaladas, permite probarlas e instalar una desde un archivo local o desde `rhasspy/piper-voices`. Ahí también se elige el dispositivo de salida y el de entrada. La descarga solo ocurre si aceptas la ficha y la licencia. Silencio corta el audio y deja el chat de texto.
 
 Para tiny-voca-es, instala eSpeak NG 1.52.0 y deja `espeak-ng` en el PATH (`espeak-ng --version` debe mostrar 1.52.0). Descarga `tiny-voca-es.onnx` y `tiny-voca-es.json`. En Voz, pulsa Importar archivos, elige primero el `.onnx` y después el `.json`, y selecciona F2, M2 o ambas. Quedan como `tiny-voca-es-f2` y `tiny-voca-es-m2`. Si falta eSpeak, la vista previa muestra el error y el chat de texto sigue.
 

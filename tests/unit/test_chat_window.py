@@ -24,8 +24,20 @@ async def test_send_publishes_user_message(qtbot) -> None:
     bus.subscribe(EventType.USER_MESSAGE, handler)
     bridge = QtBridge(bus)
     bridge.attach()
-    window = ChatWindow(bridge, on_cancel=lambda: None, on_retry=lambda: None)
+    closed = {"done": False}
+
+    def shutdown() -> None:
+        closed["done"] = True
+
+    window = ChatWindow(
+        bridge,
+        on_cancel=lambda: None,
+        on_retry=lambda: None,
+        on_shutdown_all=shutdown,
+    )
     qtbot.addWidget(window)
+    window.shutdown_button.click()
+    assert closed["done"] is True
     window.input.setText("hola")
     window.send_button.click()
     try:

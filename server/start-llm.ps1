@@ -15,6 +15,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$Host.UI.RawUI.WindowTitle = "LocalCompanion LLM"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ServerExe = Join-Path $LlamaDir "llama-server.exe"
 $LogDir = Join-Path $RepoRoot "logs\llm"

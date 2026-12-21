@@ -31,7 +31,9 @@ La misma clave debe estar disponible para la aplicación en `LOCALCOMPANION_LLM_
 
 ## Arrancar
 
-Desde la raíz del repositorio:
+Para abrir el servidor y la aplicación juntos, usa `LocalCompanion-Arrancar.exe` (se genera con `scripts/build-launcher.ps1`). «Apagar todo» en la aplicación cierra las dos terminales.
+
+Solo el servidor, desde la raíz del repositorio:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File server\start-llm.ps1

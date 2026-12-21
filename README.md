@@ -27,7 +27,13 @@ $env:LOCALCOMPANION_LLM_API_KEY = "la-misma-clave-del-servidor"
 uv run python main.py
 ```
 
-Cerrar la ventana de chat detiene la aplicación.
+También puedes generar el lanzador y abrirlo con doble clic. Abre una terminal para el modelo y otra para la aplicación:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-launcher.ps1
+```
+
+La primera vez pide la clave y la guarda en `data/llm_api_key.txt`, que no entra en Git. «Apagar todo» en la ventana cierra la aplicación y esas dos terminales. Cerrar solo la ventana de chat detiene la aplicación y deja el servidor en marcha.
 
 Los mensajes de nivel INFO o superior salen por consola. El registro de depuración completo se escribe en `logs/localcompanion.log`.
 
