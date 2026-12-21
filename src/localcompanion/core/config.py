@@ -83,6 +83,7 @@ class PerceptionSettings(_Section):
     vision_enabled: bool = True
     vision_max_side: int = Field(default=1024, gt=0)
     vision_max_age_seconds: float = Field(default=30, gt=0)
+    force_analysis_seconds: float = Field(default=60, ge=0)
 
 
 class MemorySettings(_Section):
@@ -93,11 +94,12 @@ class MemorySettings(_Section):
 
 class BehaviorSettings(_Section):
     autonomous_actions_enabled: bool = False
-    global_cooldown_seconds: float = Field(default=90, ge=0)
-    max_spontaneous_actions_per_hour: int = Field(default=8, ge=0)
-    event_cooldown_seconds: float = Field(default=600, ge=0)
+    global_cooldown_seconds: float = Field(default=60, ge=0)
+    max_spontaneous_actions_per_hour: int = Field(default=40, ge=0)
+    event_cooldown_seconds: float = Field(default=60, ge=0)
     user_activity_grace_seconds: float = Field(default=20, ge=0)
     min_summary_change: float = Field(default=0.3, ge=0, le=1)
+    periodic_comment_seconds: float = Field(default=60, ge=0)
 
 
 class AvatarPosition(_Section):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -45,6 +46,8 @@ class ScreenWatcher:
         is_paused: Callable[[], bool],
         screenshot_dir: Path = SCREENSHOT_DIR,
         own_rects: Callable[[], list[Rect]] | None = None,
+        force_analysis_seconds: float = 0,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._bus = bus
         self._capture = capture
@@ -59,6 +62,9 @@ class ScreenWatcher:
         self._screenshot_dir = screenshot_dir
         self._last_window: WindowInfo | None = None
         self._own_rects = own_rects or own_window_rects
+        self.force_analysis_seconds = force_analysis_seconds
+        self._clock = clock or time.monotonic
+        self._last_analyzed_at: float | None = None
         self.captures = 0
 
     def still_allowed(self) -> bool:
@@ -78,6 +84,7 @@ class ScreenWatcher:
             return
         frame = np.array(self._capture.capture(), copy=True)
         mask_regions(frame, self._own_rects(), getattr(self._capture, "origin", (0, 0)))
+        self._analyzer.store_frame(frame)
         self.captures += 1
         if self.save_screenshots:
             _save_bgra(frame, self._screenshot_dir, self.captures)
@@ -94,12 +101,27 @@ class ScreenWatcher:
                     title=window.title,
                 )
             )
-        should_analyze = app_changed or (significant and self.analyze_on_significant_change)
+        periodic = self._periodic_due()
+        should_analyze = (
+            app_changed or (significant and self.analyze_on_significant_change) or periodic
+        )
         if not should_analyze:
             logger.debug("Cambio menor; no se analiza score=%.4f", score)
             return
-        reason = "application" if app_changed else "screen"
-        await self._analyzer.analyze(frame, window, reason)
+        if app_changed:
+            reason = "application"
+        elif significant and self.analyze_on_significant_change:
+            reason = "screen"
+        else:
+            reason = "periodic"
+        summary = await self._analyzer.analyze(frame, window, reason)
+        if summary is not None:
+            self._last_analyzed_at = self._clock()
+
+    def _periodic_due(self) -> bool:
+        if self.force_analysis_seconds <= 0 or self._last_analyzed_at is None:
+            return False
+        return self._clock() - self._last_analyzed_at >= self.force_analysis_seconds
 
     def delete_screenshots(self) -> None:
         if not self._screenshot_dir.exists():

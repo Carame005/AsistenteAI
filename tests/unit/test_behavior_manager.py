@@ -66,6 +66,7 @@ async def _ready(
             event_cooldown_seconds=600,
             user_activity_grace_seconds=20,
             min_summary_change=0.3,
+            periodic_comment_seconds=0,
         ),
         initiative_enabled=enabled,
         observation_enabled=lambda: observation,
@@ -195,6 +196,55 @@ async def test_user_activity_and_non_idle_block() -> None:
         await _screen(bus, "otra pantalla nueva con palabras distintas xyz")
         assert rejected[-1].reason == "estado_no_idle"
         assert conversation.calls == []
+    finally:
+        manager.close()
+        await bus.close()
+
+
+async def test_periodic_comment_passes_with_a_small_summary_change() -> None:
+    settings = BehaviorSettings(
+        global_cooldown_seconds=0,
+        event_cooldown_seconds=0,
+        user_activity_grace_seconds=0,
+        min_summary_change=0.3,
+        max_spontaneous_actions_per_hour=40,
+        periodic_comment_seconds=60,
+    )
+    bus, _state, manager, conversation, clock, approved, _rejected = await _ready(settings=settings)
+    summary = "Aplicación: isaac.exe | Texto: the binding of isaac"
+    try:
+        await _screen(bus, summary, application="isaac.exe")
+        assert len(conversation.calls) == 1
+        clock.advance(30)
+        await _screen(bus, summary + " ahora", application="isaac.exe")
+        assert len(conversation.calls) == 1
+        clock.advance(30)
+        await _screen(bus, summary + " otra vez", application="isaac.exe")
+        assert len(conversation.calls) == 2
+        assert conversation.calls[1][0] == "COMMENT"
+        assert len(approved) == 2
+    finally:
+        manager.close()
+        await bus.close()
+
+
+async def test_periodic_comment_still_respects_global_cooldown() -> None:
+    settings = BehaviorSettings(
+        global_cooldown_seconds=90,
+        event_cooldown_seconds=0,
+        user_activity_grace_seconds=0,
+        min_summary_change=0.3,
+        max_spontaneous_actions_per_hour=40,
+        periodic_comment_seconds=60,
+    )
+    bus, _state, manager, conversation, clock, _approved, rejected = await _ready(settings=settings)
+    summary = "Aplicación: isaac.exe | Texto: sala"
+    try:
+        await _screen(bus, summary, application="isaac.exe")
+        clock.advance(60)
+        await _screen(bus, summary + " siguiente", application="isaac.exe")
+        assert len(conversation.calls) == 1
+        assert rejected[-1].reason == "cooldown_global"
     finally:
         manager.close()
         await bus.close()

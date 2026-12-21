@@ -55,6 +55,34 @@ async def test_stream_reads_sse() -> None:
     assert client.last_finish_reason == "stop"
 
 
+async def test_stream_counts_reasoning_without_yielding_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    payload = (
+        b'data: {"choices":[{"delta":{"reasoning_content":"pienso en voz alta"},'
+        b'"finish_reason":null}]}\n\n'
+        b'data: {"choices":[{"delta":{"reasoning_content":"sigo pensando"},'
+        b'"finish_reason":null}]}\n\n'
+        b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=payload)
+
+    client = LlamaCppClient(_settings(), transport=httpx.MockTransport(handler))
+    try:
+        with caplog.at_level("DEBUG"):
+            chunks = [chunk async for chunk in client.stream(_messages(), _params())]
+    finally:
+        await client.aclose()
+    assert chunks == []
+    assert client.last_finish_reason == "length"
+    assert "razonamiento=2" in caplog.text
+    assert "pienso en voz alta" not in caplog.text
+    assert "sigo pensando" not in caplog.text
+
+
 async def test_stream_accepts_split_sse_lines() -> None:
     payload = _sse("abc")
 

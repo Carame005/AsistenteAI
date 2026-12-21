@@ -117,6 +117,7 @@ class LlamaCppClient(LLMClient):
         started = time.perf_counter()
         first_token_ms: float | None = None
         chunks = 0
+        reasoned = 0
         self.last_finish_reason = None
         logger.debug(
             "LLM stream inicio request_id=%s mensajes=%s prompt=%s",
@@ -133,9 +134,11 @@ class LlamaCppClient(LLMClient):
                     _log_error_body(response.status_code, body.decode("utf-8", errors="replace"))
                     raise LLMResponseError(f"El servidor LLM respondió HTTP {response.status_code}")
                 async for line in response.aiter_lines():
-                    piece, finish = _parse_sse_line(line)
+                    piece, finish, has_reasoning = _parse_sse_line(line)
                     if finish:
                         self.last_finish_reason = finish
+                    if has_reasoning:
+                        reasoned += 1
                     if not piece:
                         continue
                     if first_token_ms is None:
@@ -157,12 +160,14 @@ class LlamaCppClient(LLMClient):
         finally:
             elapsed_ms = (time.perf_counter() - started) * 1000
             logger.debug(
-                "LLM stream fin request_id=%s latencia_ms=%.1f ttft_ms=%s chunks=%s finish=%s",
+                "LLM stream fin request_id=%s latencia_ms=%.1f ttft_ms=%s chunks=%s finish=%s "
+                "razonamiento=%s",
                 request_id,
                 elapsed_ms,
                 f"{first_token_ms:.1f}" if first_token_ms is not None else "-",
                 chunks,
                 self.last_finish_reason,
+                reasoned,
             )
 
     async def aclose(self) -> None:
@@ -213,20 +218,21 @@ def _join_prompt(messages: Sequence[ChatMessage]) -> str:
     return "\n".join(lines)
 
 
-def _parse_sse_line(line: str) -> tuple[str, str | None]:
+def _parse_sse_line(line: str) -> tuple[str, str | None, bool]:
     stripped = line.strip()
     if not stripped.startswith("data:"):
-        return "", None
+        return "", None, False
     data = stripped[5:].strip()
     if not data or data == "[DONE]":
-        return "", None
+        return "", None, False
     try:
         payload = json.loads(data)
         choice = payload["choices"][0]
         delta = choice.get("delta") or {}
         content = delta.get("content") or ""
+        reasoning = delta.get("reasoning_content") or ""
         finish = choice.get("finish_reason")
     except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError):
         logger.warning("Línea SSE del LLM ignorada por formato inesperado")
-        return "", None
-    return str(content), finish if isinstance(finish, str) else None
+        return "", None, False
+    return str(content), finish if isinstance(finish, str) else None, bool(reasoning)

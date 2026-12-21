@@ -121,7 +121,7 @@ class BehaviorManager:
             priority = InitiativePriority.SCREEN_EVENT
         else:
             change = summary_change(self._last_commented_summary, event.summary)
-            if change < self._settings.min_summary_change:
+            if change < self._settings.min_summary_change and not self._periodic_comment_due():
                 logger.debug("Cambio de pantalla menor; no se comenta change=%.2f", change)
                 return
             kind = InitiativeKind.COMMENT
@@ -238,6 +238,12 @@ class BehaviorManager:
         if len(self._approved_at) >= self._settings.max_spontaneous_actions_per_hour:
             return "limite_horario"
         return None
+
+    def _periodic_comment_due(self) -> bool:
+        interval = self._settings.periodic_comment_seconds
+        if interval <= 0 or not self._last_global:
+            return False
+        return self._clock() - self._last_global >= interval
 
     def _prune(self, now: float) -> None:
         while self._approved_at and now - self._approved_at[0] >= _HOUR_SECONDS:

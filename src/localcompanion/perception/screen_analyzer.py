@@ -40,13 +40,20 @@ class ScreenAnalyzer:
         self.last_frame_at: float | None = None
         self.multimodal_enabled = False
 
+    def store_frame(self, image: np.ndarray) -> None:
+        """Guarda el frame tapado para la visión, sin OCR."""
+        if not self._still_allowed():
+            self.clear_frame()
+            return
+        self.last_frame = np.array(image, copy=True)
+        self.last_frame_at = time.monotonic()
+
     async def analyze(self, image: np.ndarray, window: WindowInfo, reason: str) -> str | None:
         if not self._still_allowed():
             self.clear_frame()
             logger.debug("Análisis de pantalla omitido: observación detenida")
             return None
-        self.last_frame = np.array(image, copy=True)
-        self.last_frame_at = time.monotonic()
+        self.store_frame(image)
         entered = False
         if self._state.state is AppState.IDLE:
             await self._state.set_state(AppState.OBSERVING, reason="screen_analysis")

@@ -55,6 +55,7 @@ perception:
   vision_enabled: true
   vision_max_side: 1024
   vision_max_age_seconds: 30
+  force_analysis_seconds: 60
 
 memory:
   enabled: true
@@ -63,11 +64,12 @@ memory:
 
 behavior:
   autonomous_actions_enabled: false
-  global_cooldown_seconds: 90
-  max_spontaneous_actions_per_hour: 8
-  event_cooldown_seconds: 600
+  global_cooldown_seconds: 60
+  max_spontaneous_actions_per_hour: 40
+  event_cooldown_seconds: 60
   user_activity_grace_seconds: 20
   min_summary_change: 0.3
+  periodic_comment_seconds: 60
 
 avatar:
   enabled: true

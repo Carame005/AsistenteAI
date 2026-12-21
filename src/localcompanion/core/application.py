@@ -273,6 +273,7 @@ class Application:
                 analyze_on_significant_change=self.settings.perception.analyze_on_significant_change,
                 save_screenshots=self.settings.perception.save_screenshots,
                 is_paused=self._is_paused,
+                force_analysis_seconds=self.settings.perception.force_analysis_seconds,
             )
             self.screen_watcher = watcher
             self.conversation.set_screen_image(

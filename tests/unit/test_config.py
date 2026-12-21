@@ -75,6 +75,10 @@ def test_project_settings_file_loads() -> None:
     assert settings.stt.enabled is False
     assert settings.stt.listen_mode == "push_to_talk"
     assert settings.behavior.autonomous_actions_enabled is False
-    assert settings.behavior.event_cooldown_seconds == 600
+    assert settings.perception.force_analysis_seconds == 60
+    assert settings.behavior.global_cooldown_seconds == 60
+    assert settings.behavior.max_spontaneous_actions_per_hour == 40
+    assert settings.behavior.event_cooldown_seconds == 60
     assert settings.behavior.user_activity_grace_seconds == 20
     assert settings.behavior.min_summary_change == 0.3
+    assert settings.behavior.periodic_comment_seconds == 60

@@ -58,13 +58,13 @@ El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ven
 
 ## Pantalla
 
-«Observar pantalla» activa la captura periódica. Un cambio pequeño no dispara el análisis. El resumen usa la ventana activa y el OCR de Windows. En los comentarios espontáneos, y cuando preguntas por la pantalla, también se envía una captura reducida al servidor local. La imagen no sale del equipo y no se guarda. Las ventanas de LocalCompanion se tapan antes de enviarla.
+«Observar pantalla» activa la captura periódica. Un cambio pequeño no dispara el análisis, salvo cuando han pasado `perception.force_analysis_seconds` en `config/settings.yaml` (60 por defecto; 0 lo desactiva). Cada captura actualiza la imagen que puede enviarse al modelo. El resumen usa la ventana activa y el OCR de Windows. En los comentarios espontáneos, y cuando preguntas por la pantalla, también se envía una captura reducida al servidor local. La imagen no sale del equipo y no se guarda. Las ventanas de LocalCompanion se tapan antes de enviarla.
 
 Para ver el avatar encima de un juego, pon el juego en ventana sin bordes. La pantalla completa exclusiva no deja ver otras ventanas encima, y la captura de ese modo suele salir en negro.
 
 ## Iniciativa
 
-«Iniciativa» permite comentarios breves cuando la pantalla cambia de forma relevante. Solo actúa si la observación también está activa, la aplicación está en reposo y no acabas de escribir, hablar o enviar un mensaje. Hay una pausa mínima entre comentarios, otra para no repetir la misma reacción y un máximo por hora. Un mensaje tuyo cancela el comentario en curso.
+«Iniciativa» permite comentarios breves cuando la pantalla cambia de forma relevante. Si el texto casi no cambia, también puede comentar cuando han pasado `behavior.periodic_comment_seconds` (60 por defecto; 0 lo desactiva). Solo actúa si la observación también está activa, la aplicación está en reposo y no acabas de escribir, hablar o enviar un mensaje. Hay una pausa mínima entre comentarios (`behavior.global_cooldown_seconds`, 60), otra para no repetir la misma reacción (`behavior.event_cooldown_seconds`, 60) y un máximo por hora (`behavior.max_spontaneous_actions_per_hour`, 40). Esos valores están en `config/settings.yaml`. Un mensaje tuyo cancela el comentario en curso.
 
 ## Memoria
 
@@ -73,6 +73,7 @@ Memoria muestra los recuerdos. Puedes añadirlos, corregirlos, borrarlos o desac
 ## Problemas
 
 - LLM desconectado: arranca el servidor de `server/README.md` y comprueba el puerto 8090. No uses el puerto de AIChat.
+- Respuestas vacías o Airi callada: reinicia el servidor del modelo para que arranque con `--reasoning off`. Si `config/settings.yaml` conserva esperas antiguas, los valores nuevos de la sección Pantalla e Iniciativa no se aplican solos.
 - Sin voz: instala una voz y quita Silencio. El chat de texto sigue disponible.
 - Sin micrófono: revisa el dispositivo de entrada y que Windows permita el micrófono.
 - OCR vacío: instala el idioma español de OCR en Windows. El resumen conserva la aplicación y el título.

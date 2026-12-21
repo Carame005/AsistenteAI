@@ -39,6 +39,8 @@ Solo el servidor, desde la raíz del repositorio:
 powershell -ExecutionPolicy Bypass -File server\start-llm.ps1
 ```
 
+El servidor arranca con `--reasoning off`, para que Gemma no gaste la respuesta en razonamiento oculto. Si el servidor ya estaba en marcha, reinícialo para aplicar el cambio.
+
 Comprobación:
 
 ```powershell

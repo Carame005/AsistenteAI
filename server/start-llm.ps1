@@ -85,6 +85,7 @@ $arguments = @(
     "-np", "$Parallel",
     "-ngl", $GpuLayers,
     "--jinja",
+    "--reasoning", "off",
     "--cache-type-k", "q8_0",
     "--cache-type-v", "q8_0",
     "-fa", "on",

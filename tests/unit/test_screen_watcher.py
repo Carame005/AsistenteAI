@@ -9,7 +9,12 @@ from pathlib import Path
 import numpy as np
 
 from localcompanion.core.event_bus import EventBus
-from localcompanion.core.events import BaseEvent, EventType, ScreenAnalysisCompleted
+from localcompanion.core.events import (
+    BaseEvent,
+    EventType,
+    ScreenAnalysisCompleted,
+    ScreenAnalysisRequested,
+)
 from localcompanion.core.state_manager import AppState, StateManager
 from localcompanion.perception.change_detector import ChangeDetector
 from localcompanion.perception.ocr.base import OcrEngine
@@ -17,6 +22,17 @@ from localcompanion.perception.screen_analyzer import ScreenAnalyzer
 from localcompanion.perception.screen_capture import ScreenCapture
 from localcompanion.perception.screen_watcher import ScreenWatcher, mask_regions
 from localcompanion.perception.window_info import WindowInfo, WindowReader
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class FakeCapture(ScreenCapture):
@@ -74,6 +90,8 @@ async def _watcher(
     ocr: FakeOcr | None = None,
     window: WindowInfo | None = None,
     own_rects: list[tuple[int, int, int, int]] | None = None,
+    force_analysis_seconds: float = 0,
+    clock: FakeClock | None = None,
 ):
     bus = EventBus()
     bus.start()
@@ -102,30 +120,37 @@ async def _watcher(
         is_paused=lambda: paused,
         screenshot_dir=screenshot_dir or Path("data/screenshots-test"),
         own_rects=lambda: list(own_rects or []),
+        force_analysis_seconds=force_analysis_seconds,
+        clock=clock,
     )
     holder["watcher"] = watcher
-    return bus, state, watcher, capture, engine
+    return bus, state, watcher, capture, engine, analyzer
 
 
 async def test_minor_change_does_not_request_ocr() -> None:
-    bus, _state, watcher, _capture, ocr = await _watcher(frames=[_frame(10), _frame(10)])
+    bus, _state, watcher, _capture, ocr, analyzer = await _watcher(frames=[_frame(10), _frame(11)])
     try:
         await watcher.tick()
+        first = analyzer.last_frame
+        assert first is not None
         await watcher.tick()
         assert ocr.calls == 1
+        assert analyzer.last_frame is not None
+        assert analyzer.last_frame[0, 0, 0] == 11
+        assert not np.array_equal(analyzer.last_frame, first)
     finally:
         await bus.close()
 
 
 async def test_disabled_or_paused_does_not_capture() -> None:
-    bus, _state, watcher, capture, _ocr = await _watcher(enabled=False)
+    bus, _state, watcher, capture, _ocr, _analyzer = await _watcher(enabled=False)
     try:
         await watcher.tick()
         assert capture.calls == 0
     finally:
         await bus.close()
 
-    bus, _state, watcher, capture, _ocr = await _watcher(paused=True)
+    bus, _state, watcher, capture, _ocr, _analyzer = await _watcher(paused=True)
     try:
         await watcher.tick()
         assert capture.calls == 0
@@ -134,7 +159,7 @@ async def test_disabled_or_paused_does_not_capture() -> None:
 
 
 async def test_excluded_application_is_not_captured() -> None:
-    bus, _state, watcher, capture, ocr = await _watcher(excluded=["editor.exe"])
+    bus, _state, watcher, capture, ocr, _analyzer = await _watcher(excluded=["editor.exe"])
     try:
         await watcher.tick()
         assert capture.calls == 0
@@ -144,7 +169,9 @@ async def test_excluded_application_is_not_captured() -> None:
 
 
 async def test_screenshots_are_not_written_by_default(tmp_path: Path) -> None:
-    bus, _state, watcher, _capture, _ocr = await _watcher(screenshot_dir=tmp_path, save=False)
+    bus, _state, watcher, _capture, _ocr, _analyzer = await _watcher(
+        screenshot_dir=tmp_path, save=False
+    )
     try:
         await watcher.tick()
         assert _is_empty(tmp_path)
@@ -153,7 +180,7 @@ async def test_screenshots_are_not_written_by_default(tmp_path: Path) -> None:
 
 
 async def test_summary_is_short_and_has_no_pixels() -> None:
-    bus, _state, watcher, _capture, _ocr = await _watcher(
+    bus, _state, watcher, _capture, _ocr, _analyzer = await _watcher(
         ocr=FakeOcr("palabra " * 40),
     )
     summaries: list[ScreenAnalysisCompleted] = []
@@ -179,7 +206,7 @@ async def test_summary_is_short_and_has_no_pixels() -> None:
 
 async def test_pause_discards_late_analysis() -> None:
     ocr = FakeOcr(delay=0.05)
-    bus, _state, watcher, _capture, _engine = await _watcher(ocr=ocr)
+    bus, _state, watcher, _capture, _engine, _analyzer = await _watcher(ocr=ocr)
     published: list[str] = []
 
     async def on_summary(event: BaseEvent) -> None:
@@ -207,7 +234,7 @@ def test_mask_regions_clips_to_the_frame() -> None:
 
 
 async def test_own_foreground_window_is_not_captured() -> None:
-    bus, _state, watcher, capture, ocr = await _watcher(
+    bus, _state, watcher, capture, ocr, _analyzer = await _watcher(
         window=WindowInfo("LocalCompanion", "python.exe", pid=os.getpid()),
     )
     try:
@@ -228,7 +255,7 @@ async def test_own_windows_are_masked_before_ocr() -> None:
         return ocr.text
 
     ocr.recognize = recognize  # type: ignore[method-assign]
-    bus, _state, watcher, _capture, _engine = await _watcher(
+    bus, _state, watcher, _capture, _engine, analyzer = await _watcher(
         frames=[_frame(90)],
         ocr=ocr,
         own_rects=[(2, 1, 8, 5)],
@@ -238,5 +265,54 @@ async def test_own_windows_are_masked_before_ocr() -> None:
         assert seen
         assert np.all(seen[0][1:5, 2:8] == 0)
         assert seen[0][0, 0, 0] == 90
+        assert analyzer.last_frame is not None
+        assert np.all(analyzer.last_frame[1:5, 2:8] == 0)
+    finally:
+        await bus.close()
+
+
+async def test_periodic_analysis_runs_when_the_change_is_minor() -> None:
+    clock = FakeClock()
+    bus, _state, watcher, _capture, ocr, _analyzer = await _watcher(
+        frames=[_frame(10), _frame(10), _frame(10)],
+        force_analysis_seconds=60,
+        clock=clock,
+    )
+    reasons: list[str] = []
+
+    async def on_request(event: BaseEvent) -> None:
+        assert isinstance(event, ScreenAnalysisRequested)
+        reasons.append(event.reason)
+
+    bus.subscribe(EventType.SCREEN_ANALYSIS_REQUESTED, on_request)
+    try:
+        await watcher.tick()
+        await bus._queue.join()
+        assert ocr.calls == 1
+        clock.advance(30)
+        await watcher.tick()
+        await bus._queue.join()
+        assert ocr.calls == 1
+        clock.advance(30)
+        await watcher.tick()
+        await bus._queue.join()
+        assert ocr.calls == 2
+        assert reasons[-1] == "periodic"
+    finally:
+        await bus.close()
+
+
+async def test_periodic_analysis_stays_off_when_disabled() -> None:
+    clock = FakeClock()
+    bus, _state, watcher, _capture, ocr, _analyzer = await _watcher(
+        frames=[_frame(10), _frame(10)],
+        force_analysis_seconds=0,
+        clock=clock,
+    )
+    try:
+        await watcher.tick()
+        clock.advance(120)
+        await watcher.tick()
+        assert ocr.calls == 1
     finally:
         await bus.close()
