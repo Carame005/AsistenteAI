@@ -20,8 +20,9 @@ data/*
 voices/*
 !voices/.gitkeep
 
-# Modelos STT descargados bajo demanda
-models/
+# Modelos descargados (LLM y STT). La barra inicial evita ignorar
+# el paquete de código src/localcompanion/voice/models.
+/models/
 
 # Empaquetado local
 build/
