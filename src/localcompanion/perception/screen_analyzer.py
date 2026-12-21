@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 
 import numpy as np
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class ScreenAnalyzer:
-    """Hace OCR y publica un resumen breve. El análisis multimodal queda desactivado."""
+    """Hace OCR y publica un resumen breve. Guarda el último frame tapado para la visión."""
 
     def __init__(
         self,
@@ -35,12 +36,17 @@ class ScreenAnalyzer:
         self._summary_max_chars = summary_max_chars
         self._still_allowed = still_allowed
         self.last_summary = ""
+        self.last_frame: np.ndarray | None = None
+        self.last_frame_at: float | None = None
         self.multimodal_enabled = False
 
     async def analyze(self, image: np.ndarray, window: WindowInfo, reason: str) -> str | None:
         if not self._still_allowed():
+            self.clear_frame()
             logger.debug("Análisis de pantalla omitido: observación detenida")
             return None
+        self.last_frame = np.array(image, copy=True)
+        self.last_frame_at = time.monotonic()
         entered = False
         if self._state.state is AppState.IDLE:
             await self._state.set_state(AppState.OBSERVING, reason="screen_analysis")
@@ -52,6 +58,7 @@ class ScreenAnalyzer:
             logger.exception("Fallo del OCR")
             text = ""
         if not self._still_allowed():
+            self.clear_frame()
             logger.debug("Resumen de pantalla descartado: la observación se detuvo")
             await self._leave(entered)
             return None
@@ -68,6 +75,10 @@ class ScreenAnalyzer:
         )
         await self._leave(entered)
         return summary
+
+    def clear_frame(self) -> None:
+        self.last_frame = None
+        self.last_frame_at = None
 
     async def _leave(self, entered: bool) -> None:
         if entered and self._state.state is AppState.OBSERVING:

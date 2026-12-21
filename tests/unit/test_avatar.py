@@ -51,3 +51,12 @@ def test_avatar_window_flags_and_visibility(qtbot) -> None:
     assert window.isVisible()
     window.hide()
     assert not window.isVisible()
+    assert window._topmost_timer is not None
+    assert window._topmost_timer.isActive()
+
+    plain = AvatarWindow(
+        AvatarSettings(size_px=80, always_on_top=False),
+        ExpressionManager(Path("assets/expressions"), 80),
+    )
+    qtbot.addWidget(plain)
+    assert plain._topmost_timer is None

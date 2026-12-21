@@ -34,6 +34,7 @@ from localcompanion.perception.perception_state import (
 )
 from localcompanion.perception.screen_analyzer import ScreenAnalyzer
 from localcompanion.perception.screen_capture import ScreenCapture
+from localcompanion.perception.screen_image import ScreenImageProvider
 from localcompanion.perception.screen_watcher import ScreenWatcher
 from localcompanion.perception.window_info import WindowReader
 from localcompanion.personality.emotion_manager import EmotionManager
@@ -252,19 +253,20 @@ class Application:
         )
         self.emotions.start()
         try:
+            analyzer = ScreenAnalyzer(
+                self.bus,
+                self.state,
+                self._ocr_engine or WindowsOcrEngine(self.settings.perception.ocr_language),
+                summary_max_chars=self.settings.perception.summary_max_chars,
+                still_allowed=lambda: (
+                    self.screen_watcher is not None and self.screen_watcher.still_allowed()
+                ),
+            )
             watcher = ScreenWatcher(
                 self.bus,
                 self._screen_capture or ScreenCapture(),
                 ChangeDetector(self.settings.perception.change_threshold),
-                ScreenAnalyzer(
-                    self.bus,
-                    self.state,
-                    self._ocr_engine or WindowsOcrEngine(self.settings.perception.ocr_language),
-                    summary_max_chars=self.settings.perception.summary_max_chars,
-                    still_allowed=lambda: (
-                        self.screen_watcher is not None and self.screen_watcher.still_allowed()
-                    ),
-                ),
+                analyzer,
                 self._window_reader or WindowReader(),
                 enabled=self.settings.perception.screen_observation_enabled,
                 excluded_applications=self.settings.perception.excluded_applications,
@@ -273,6 +275,15 @@ class Application:
                 is_paused=self._is_paused,
             )
             self.screen_watcher = watcher
+            self.conversation.set_screen_image(
+                ScreenImageProvider(
+                    analyzer,
+                    enabled=self.settings.perception.vision_enabled,
+                    max_side=self.settings.perception.vision_max_side,
+                    max_age_seconds=self.settings.perception.vision_max_age_seconds,
+                    still_allowed=watcher.still_allowed,
+                ).latest
+            )
             self.scheduler.every(
                 "screen-watch",
                 self.settings.perception.capture_interval_seconds,

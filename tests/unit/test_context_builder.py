@@ -49,3 +49,15 @@ def test_final_user_is_appended_and_not_stored() -> None:
     assert [item.role for item in built] == ["system", "user", "assistant", "user"]
     assert built[-1].content.startswith("Iniciativa autónoma.")
     assert [item.content for item in context.messages] == ["hola", "hey"]
+
+
+def test_images_attach_only_to_the_last_user_message() -> None:
+    context = ContextBuilder(recent_message_limit=10)
+    context.add("user", "hola")
+    context.add("assistant", "hey")
+    image = b"jpeg-bytes"
+    built = context.build("sistema", final_user="qué ves en la pantalla", images=(image,))
+    assert built[-1].role == "user"
+    assert built[-1].images == (image,)
+    assert all(item.images == () for item in built[:-1])
+    assert context.messages[-1].images == ()

@@ -32,6 +32,8 @@ class FakeLLMClient(LLMClient):
         self.last_finish_reason = "stop"
         self.started = asyncio.Event()
         self.last_messages: list[ChatMessage] = []
+        self.seen_images: list[tuple[bytes, ...]] = []
+        self.fail_with_image = False
 
     async def health_check(self) -> LLMHealth:
         if self.available:
@@ -48,7 +50,13 @@ class FakeLLMClient(LLMClient):
     ) -> AsyncIterator[str]:
         self.calls += 1
         self.last_messages = list(messages)
+        images = tuple(image for item in messages for image in item.images)
+        self.seen_images.append(images)
         self.started.set()
+        if self.fail_with_image and images:
+            from localcompanion.ai.llm_client import LLMResponseError
+
+            raise LLMResponseError("El servidor LLM respondió HTTP 400")
         if self.error is not None:
             raise self.error
         if self.hang:

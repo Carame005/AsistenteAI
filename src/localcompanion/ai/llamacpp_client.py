@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -177,7 +178,7 @@ class LlamaCppClient(LLMClient):
     ) -> dict[str, object]:
         return {
             "model": params.model,
-            "messages": [{"role": item.role, "content": item.content} for item in messages],
+            "messages": [_message_payload(item) for item in messages],
             "temperature": params.temperature,
             "max_tokens": params.max_tokens,
             "stream": stream,
@@ -189,8 +190,27 @@ def _log_error_body(status: int, body: str) -> None:
     logger.warning("Cuerpo de error del LLM HTTP %s: %s", status, excerpt or "(vacío)")
 
 
+def _message_payload(item: ChatMessage) -> dict[str, object]:
+    if not item.images:
+        return {"role": item.role, "content": item.content}
+    parts: list[dict[str, object]] = [{"type": "text", "text": item.content}]
+    for image in item.images:
+        encoded = base64.b64encode(image).decode("ascii")
+        parts.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:image/jpeg;base64,{encoded}"},
+            }
+        )
+    return {"role": item.role, "content": parts}
+
+
 def _join_prompt(messages: Sequence[ChatMessage]) -> str:
-    return "\n".join(f"{item.role}: {item.content}" for item in messages)
+    lines = []
+    for item in messages:
+        extra = "".join(f" [imagen {max(1, len(image) // 1024)} KB]" for image in item.images)
+        lines.append(f"{item.role}: {item.content}{extra}")
+    return "\n".join(lines)
 
 
 def _parse_sse_line(line: str) -> tuple[str, str | None]:

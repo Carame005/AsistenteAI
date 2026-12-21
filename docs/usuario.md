@@ -10,7 +10,7 @@ Hace falta Python 3.12 o superior y uv.
 uv sync
 ```
 
-Descarga el modelo con `server\install-llm.bat`. Queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`. Arranca el servidor como indica `server/README.md`, con esa ruta en `LOCALCOMPANION_MODEL`. La clave va en la variable `LOCALCOMPANION_LLM_API_KEY`, no en un archivo del proyecto.
+Descarga el modelo con `server\install-llm.bat`. Queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`. El mismo archivo baja el proyector de visión `models\llm\gemma-4-E4B-it-mmproj.gguf`. Si ya tenías el modelo, vuelve a ejecutar el `.bat` para bajar solo el proyector. Arranca el servidor como indica `server/README.md`, con esa ruta en `LOCALCOMPANION_MODEL`. La clave va en la variable `LOCALCOMPANION_LLM_API_KEY`, no en un archivo del proyecto.
 
 ```powershell
 $env:LOCALCOMPANION_LLM_API_KEY = "la-misma-clave-del-servidor"
@@ -58,7 +58,9 @@ El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ven
 
 ## Pantalla
 
-«Observar pantalla» activa la captura periódica. Un cambio pequeño no dispara el análisis. El resumen usa la ventana activa y el OCR de Windows. No se envía la imagen al modelo.
+«Observar pantalla» activa la captura periódica. Un cambio pequeño no dispara el análisis. El resumen usa la ventana activa y el OCR de Windows. En los comentarios espontáneos, y cuando preguntas por la pantalla, también se envía una captura reducida al servidor local. La imagen no sale del equipo y no se guarda. Las ventanas de LocalCompanion se tapan antes de enviarla.
+
+Para ver el avatar encima de un juego, pon el juego en ventana sin bordes. La pantalla completa exclusiva no deja ver otras ventanas encima, y la captura de ese modo suele salir en negro.
 
 ## Iniciativa
 
@@ -76,3 +78,4 @@ Memoria muestra los recuerdos. Puedes añadirlos, corregirlos, borrarlos o desac
 - OCR vacío: instala el idioma español de OCR en Windows. El resumen conserva la aplicación y el título.
 - Configuración dañada: el archivo se aparta como `.bak` y se usan valores por defecto. La ventana lo avisa.
 - La base está ocupada: cierra otras copias de la aplicación y vuelve a abrirla. Las conversaciones normales no deberían perderse.
+- GPU al 1%: el gráfico «3D» del Administrador de tareas no mide el trabajo del modelo, y el modelo solo usa la GPU mientras responde. Con el servidor en marcha, la memoria dedicada de la GPU debería estar cerca de 6 GB. Mientras Airi responde, `nvidia-smi` debe mostrar `llama-server`. En `logs\llm\llama-server.log` debe aparecer una línea del tipo `offloaded N/N layers to GPU`.

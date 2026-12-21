@@ -38,12 +38,15 @@ class ContextBuilder:
         extra: str | None = None,
         *,
         final_user: str | None = None,
+        images: tuple[bytes, ...] = (),
     ) -> list[ChatMessage]:
         window = list(self._messages[-self._limit :])
         if final_user and final_user.strip():
             window.append(ChatMessage(role="user", content=final_user.strip()))
         prompt = system_prompt if not extra else f"{system_prompt}\n\n{extra}"
         built = [ChatMessage(role="system", content=prompt), *_normalize(window)]
+        if images:
+            built = _attach_images(built, images)
         logger.debug(
             "Contexto construido: sistema + %s mensajes (límite=%s, historial=%s)",
             len(built) - 1,
@@ -51,6 +54,20 @@ class ContextBuilder:
             len(self._messages),
         )
         return built
+
+
+def _attach_images(messages: list[ChatMessage], images: tuple[bytes, ...]) -> list[ChatMessage]:
+    """Pone las imágenes solo en el último mensaje del usuario. No se guardan."""
+    for index in range(len(messages) - 1, 0, -1):
+        if messages[index].role == "user":
+            current = messages[index]
+            messages[index] = ChatMessage(
+                role=current.role,
+                content=current.content,
+                images=tuple(images),
+            )
+            break
+    return messages
 
 
 def _normalize(messages: list[ChatMessage]) -> list[ChatMessage]:

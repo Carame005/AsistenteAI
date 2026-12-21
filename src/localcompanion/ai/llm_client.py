@@ -11,6 +11,7 @@ from dataclasses import dataclass
 class ChatMessage:
     role: str
     content: str
+    images: tuple[bytes, ...] = ()
 
 
 @dataclass(frozen=True)

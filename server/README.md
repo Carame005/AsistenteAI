@@ -12,7 +12,7 @@ El modelo de chat es Gemma 4 E4B instruction-tuned, en el GGUF oficial de Google
 - Archivo: `gemma-4-E4B_q4_0-it.gguf` (5.15 GB)
 - Licencia de la ficha: Apache 2.0. Texto de Gemma 4: https://ai.google.dev/gemma/docs/gemma_4_license
 
-El repositorio base https://huggingface.co/google/gemma-4-E4B es safetensors y no lo carga `llama-server`. El proyector multimodal no se descarga: la pantalla sigue sin enviar imágenes al modelo.
+El repositorio base https://huggingface.co/google/gemma-4-E4B es safetensors y no lo carga `llama-server`. El mismo repositorio del GGUF incluye el proyector de visión `gemma-4-E4B-it-mmproj.gguf` (991 MB).
 
 Desde la raíz del repositorio, la descarga solo ocurre al ejecutar:
 
@@ -20,7 +20,7 @@ Desde la raíz del repositorio, la descarga solo ocurre al ejecutar:
 server\install-llm.bat
 ```
 
-El archivo queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`. Esa carpeta no entra en Git. El `.bat` no arranca el servidor.
+El archivo queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`, y el proyector en `models\llm\gemma-4-E4B-it-mmproj.gguf`. Esa carpeta no entra en Git. El `.bat` no arranca el servidor. Si el proyector no está, `start-llm.ps1` arranca sin visión. `LOCALCOMPANION_MMPROJ` puede apuntar a otro archivo.
 
 ```powershell
 $env:LOCALCOMPANION_MODEL = "D:\ProyectosPersonales\AsistenteAI\models\llm\gemma-4-E4B_q4_0-it.gguf"

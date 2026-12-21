@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Callable
 from uuid import uuid4
 
 from localcompanion.ai.context_builder import ContextBuilder
-from localcompanion.ai.llm_client import GenerationParams, LLMClient, LLMError
+from localcompanion.ai.llm_client import (
+    ChatMessage,
+    GenerationParams,
+    LLMClient,
+    LLMError,
+    LLMResponseError,
+)
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.ai.response_parser import ResponseParser, StreamingEmotionFilter
 from localcompanion.core.config import LLMSettings
@@ -28,6 +36,12 @@ from localcompanion.core.state_manager import AppState, StateManager
 
 logger = logging.getLogger(__name__)
 
+_SCREEN_QUESTION = re.compile(
+    r"pantalla|ves|mira|juego|esto|qué pasa|que pasa|qué hago|que hago",
+    re.IGNORECASE,
+)
+_IMAGE_NOTE = "La imagen adjunta es la pantalla actual del usuario y puede contener texto parcial."
+
 
 class ConversationManager:
     """Recibe mensajes, consulta al LLM y publica la respuesta."""
@@ -43,6 +57,7 @@ class ConversationManager:
         prompt_manager: PromptManager | None = None,
         parser: ResponseParser | None = None,
         memory: object | None = None,
+        screen_image: Callable[[], bytes | None] | None = None,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -57,7 +72,12 @@ class ConversationManager:
         self._closed = False
         self._memory = memory
         self._spontaneous = False
+        self._screen_image = screen_image
+        self._vision_available = True
         self.screen_summary = ""
+
+    def set_screen_image(self, screen_image: Callable[[], bytes | None] | None) -> None:
+        self._screen_image = screen_image
 
     @property
     def pending_text(self) -> str | None:
@@ -211,39 +231,21 @@ class ConversationManager:
                     "No des órdenes ni inventes acciones.\n"
                     f"Contexto observado:\n{text}"
                 )
-            messages = self._context.build(
-                self._prompts.system_prompt(),
-                extra,
-                final_user=final_user,
-            )
+            image = self._image_for_turn(text, spontaneous=spontaneous)
+            if image is not None:
+                extra = _IMAGE_NOTE if not extra else f"{extra}\n\n{_IMAGE_NOTE}"
             params = GenerationParams(
                 model=self._settings.model,
                 temperature=self._settings.temperature,
                 max_tokens=self._settings.max_tokens,
             )
-            parts: list[str] = []
-            visible = StreamingEmotionFilter()
-            async for chunk in self._client.stream(messages, params):
-                parts.append(chunk)
-                shown = visible.feed(chunk)
-                if not shown:
-                    continue
-                await self._bus.publish(
-                    AIResponseDelta(
-                        source="conversation_manager",
-                        request_id=request_id,
-                        text=shown,
-                    )
-                )
-            tail = visible.finish()
-            if tail:
-                await self._bus.publish(
-                    AIResponseDelta(
-                        source="conversation_manager",
-                        request_id=request_id,
-                        text=tail,
-                    )
-                )
+            parts = await self._stream_reply(
+                request_id,
+                extra,
+                final_user,
+                params,
+                images=(image,) if image is not None else (),
+            )
             parsed = self._parser.parse("".join(parts))
             finish = getattr(self._client, "last_finish_reason", None)
             if parsed.text:
@@ -305,6 +307,82 @@ class ConversationManager:
             self._spontaneous = False
             if self._state.state is AppState.THINKING:
                 await self._state.set_state(AppState.IDLE, reason="turn_finished")
+
+    def _image_for_turn(self, text: str, *, spontaneous: bool) -> bytes | None:
+        if not self._vision_available or self._screen_image is None:
+            return None
+        if not spontaneous and _SCREEN_QUESTION.search(text) is None:
+            return None
+        try:
+            return self._screen_image()
+        except Exception:
+            logger.debug("No se pudo obtener la imagen de pantalla", exc_info=True)
+            return None
+
+    async def _stream_reply(
+        self,
+        request_id: str,
+        extra: str | None,
+        final_user: str | None,
+        params: GenerationParams,
+        *,
+        images: tuple[bytes, ...],
+    ) -> list[str]:
+        messages = self._context.build(
+            self._prompts.system_prompt(),
+            extra,
+            final_user=final_user,
+            images=images,
+        )
+        try:
+            return await self._consume_stream(request_id, messages, params)
+        except LLMResponseError:
+            if not images:
+                raise
+            logger.warning("El servidor rechazó la imagen; se reintenta sin visión en esta sesión")
+            self._vision_available = False
+            plain_extra = extra
+            if plain_extra == _IMAGE_NOTE:
+                plain_extra = None
+            elif plain_extra and plain_extra.endswith(f"\n\n{_IMAGE_NOTE}"):
+                plain_extra = plain_extra[: -len(f"\n\n{_IMAGE_NOTE}")]
+            messages = self._context.build(
+                self._prompts.system_prompt(),
+                plain_extra,
+                final_user=final_user,
+            )
+            return await self._consume_stream(request_id, messages, params)
+
+    async def _consume_stream(
+        self,
+        request_id: str,
+        messages: list[ChatMessage],
+        params: GenerationParams,
+    ) -> list[str]:
+        parts: list[str] = []
+        visible = StreamingEmotionFilter()
+        async for chunk in self._client.stream(messages, params):
+            parts.append(chunk)
+            shown = visible.feed(chunk)
+            if not shown:
+                continue
+            await self._bus.publish(
+                AIResponseDelta(
+                    source="conversation_manager",
+                    request_id=request_id,
+                    text=shown,
+                )
+            )
+        tail = visible.finish()
+        if tail:
+            await self._bus.publish(
+                AIResponseDelta(
+                    source="conversation_manager",
+                    request_id=request_id,
+                    text=tail,
+                )
+            )
+        return parts
 
     def _turn_context(self, user_text: str) -> str | None:
         parts: list[str] = []

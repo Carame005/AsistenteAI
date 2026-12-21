@@ -18,7 +18,7 @@ from localcompanion.core.events import (
 from localcompanion.core.state_manager import AppState, StateManager
 
 
-async def _ready(client: FakeLLMClient):
+async def _ready(client: FakeLLMClient, screen_image=None):
     bus = EventBus()
     bus.start()
     state = StateManager(bus)
@@ -29,6 +29,7 @@ async def _ready(client: FakeLLMClient):
         client,
         LLMSettings(),
         recent_message_limit=20,
+        screen_image=screen_image,
     )
     manager.start()
     return bus, state, manager
@@ -188,6 +189,72 @@ async def test_empty_response_is_not_stored() -> None:
             await done.wait()
         assert [item.role for item in manager.context.messages] == ["user"]
         assert manager.context.messages[0].content == "hola"
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_spontaneous_turn_sends_screen_image() -> None:
+    client = FakeLLMClient(["[happy] Veo el juego"])
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "pantalla")
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert client.seen_images == [(b"jpeg",)]
+        assert client.last_messages[-1].images == (b"jpeg",)
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_user_turn_sends_image_only_when_asking_about_screen() -> None:
+    client = FakeLLMClient(["[happy] Un menú"])
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="test", text="hola"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert client.seen_images == [()]
+        done.clear()
+        await bus.publish(UserMessage(source="test", text="¿qué ves en la pantalla?"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert client.seen_images[-1] == (b"jpeg",)
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_image_failure_retries_without_vision() -> None:
+    client = FakeLLMClient(["[happy] Sin imagen"])
+    client.fail_with_image = True
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "pantalla")
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert client.calls == 2
+        assert client.seen_images == [(b"jpeg",), ()]
+        assert manager.context.messages[-1].content == "Sin imagen"
     finally:
         await manager.close()
         await bus.close()

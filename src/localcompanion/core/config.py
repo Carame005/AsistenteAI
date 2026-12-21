@@ -80,6 +80,9 @@ class PerceptionSettings(_Section):
     excluded_applications: list[str] = Field(default_factory=list)
     ocr_language: str = "es"
     summary_max_chars: int = Field(default=400, gt=0)
+    vision_enabled: bool = True
+    vision_max_side: int = Field(default=1024, gt=0)
+    vision_max_age_seconds: float = Field(default=30, gt=0)
 
 
 class MemorySettings(_Section):
@@ -110,6 +113,7 @@ class AvatarSettings(_Section):
     position: AvatarPosition | None = None
     emotion_decay_seconds: float = Field(default=30, gt=0)
     talking_hold_ms: int = Field(default=300, ge=0)
+    topmost_refresh_seconds: float = Field(default=2.0, gt=0)
 
 
 class Settings(_Section):

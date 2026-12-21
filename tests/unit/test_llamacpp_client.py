@@ -87,6 +87,23 @@ async def test_http_500_is_response_error() -> None:
         await client.aclose()
 
 
+def test_payload_sends_image_without_logging_base64(caplog: pytest.LogCaptureFixture) -> None:
+    from localcompanion.ai.llamacpp_client import _join_prompt, _message_payload
+
+    image = b"\xff\xd8" + b"x" * 2048
+    message = ChatMessage(role="user", content="qué ves", images=(image,))
+    payload = _message_payload(message)
+    content = payload["content"]
+    assert isinstance(content, list)
+    assert content[0] == {"type": "text", "text": "qué ves"}
+    url = content[1]["image_url"]["url"]
+    assert url.startswith("data:image/jpeg;base64,")
+    logged = _join_prompt([message])
+    assert "[imagen 2 KB]" in logged
+    assert "base64" not in logged
+    assert url.split(",", 1)[1] not in logged
+
+
 async def test_http_400_logs_error_excerpt(caplog: pytest.LogCaptureFixture) -> None:
     body = '{"error":{"message":"roles must alternate user and assistant"}}'
 

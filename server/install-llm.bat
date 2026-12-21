@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions
+setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
 
 rem Descarga el GGUF de chat solo cuando el usuario ejecuta este archivo.
@@ -11,15 +11,18 @@ set "DEST_DIR=%REPO_ROOT%\models\llm"
 set "DEST_FILE=%DEST_DIR%\gemma-4-E4B_q4_0-it.gguf"
 set "PART_FILE=%DEST_FILE%.part"
 set "MODEL_URL=https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B_q4_0-it.gguf"
+set "MMPROJ_FILE=%DEST_DIR%\gemma-4-E4B-it-mmproj.gguf"
+set "MMPROJ_PART=%MMPROJ_FILE%.part"
+set "MMPROJ_URL=https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/main/gemma-4-E4B-it-mmproj.gguf"
 
 echo LocalCompanion - instalacion del modelo
 echo.
 echo Modelo: Gemma 4 E4B instruction-tuned, GGUF QAT Q4_0
 echo Origen: https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf
 echo Archivo: gemma-4-E4B_q4_0-it.gguf ^(5.15 GB^)
+echo Proyector de vision: gemma-4-E4B-it-mmproj.gguf ^(991 MB^)
 echo Licencia de la ficha: Apache 2.0
 echo Licencia de Gemma 4: https://ai.google.dev/gemma/docs/gemma_4_license
-echo No se descarga el proyector multimodal.
 echo.
 
 if exist "%DEST_FILE%" (
@@ -79,9 +82,54 @@ if errorlevel 1 (
 )
 
 :done
+where curl.exe >nul 2>&1
+if errorlevel 1 (
+    echo No se encontro curl.exe. Windows 11 lo incluye; no se puede descargar.
+    exit /b 1
+)
+if not exist "%DEST_DIR%" mkdir "%DEST_DIR%"
+
+if exist "%MMPROJ_FILE%" (
+    for %%I in ("%MMPROJ_FILE%") do set "MMPROJ_SIZE=%%~zI"
+    if not "!MMPROJ_SIZE!"=="0" (
+        echo El proyector de vision ya esta descargado.
+        goto :mmproj_done
+    )
+)
+
+if exist "%MMPROJ_PART%" del /f /q "%MMPROJ_PART%"
+
+echo Descargando el proyector de vision a:
+echo   %MMPROJ_PART%
+echo.
+
+curl.exe -L --fail --retry 3 --retry-delay 2 -o "%MMPROJ_PART%" "%MMPROJ_URL%"
+if errorlevel 1 (
+    echo.
+    echo La descarga del proyector fallo. El modelo de chat sigue disponible sin vision.
+    if exist "%MMPROJ_PART%" del /f /q "%MMPROJ_PART%"
+    exit /b 1
+)
+
+set "MMPROJ_MAGIC="
+for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "$fs = [System.IO.File]::OpenRead($env:MMPROJ_PART); $b = New-Object byte[] 4; [void]$fs.Read($b, 0, 4); $fs.Dispose(); [System.Text.Encoding]::ASCII.GetString($b)"`) do set "MMPROJ_MAGIC=%%I"
+if /i not "%MMPROJ_MAGIC%"=="GGUF" (
+    echo El proyector descargado no es un GGUF. Se descarta.
+    del /f /q "%MMPROJ_PART%"
+    exit /b 1
+)
+
+move /y "%MMPROJ_PART%" "%MMPROJ_FILE%" >nul
+if errorlevel 1 (
+    echo No se pudo guardar el proyector en %MMPROJ_FILE%
+    exit /b 1
+)
+
+:mmproj_done
 echo.
 echo Modelo listo:
 echo   %DEST_FILE%
+echo   %MMPROJ_FILE%
 echo.
 echo Antes de arrancar el servidor, en la misma consola:
 echo   set LOCALCOMPANION_MODEL=%DEST_FILE%

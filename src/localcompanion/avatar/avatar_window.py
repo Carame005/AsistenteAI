@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QWidget
 
@@ -17,6 +18,12 @@ from localcompanion.personality.emotion import DEFAULT_EMOTION
 logger = logging.getLogger(__name__)
 
 UI_STATE_PATH = Path("data/ui_state.json")
+
+_HWND_TOPMOST = -1
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOACTIVATE = 0x0010
+_SWP_NOOWNERZORDER = 0x0200
 
 
 class AvatarWindow(QWidget):
@@ -44,6 +51,12 @@ class AvatarWindow(QWidget):
         self._label.resize(settings.size_px, settings.size_px)
         self.apply_expression(self._emotion, False)
         self._restore_position(settings)
+        self._topmost_timer: QTimer | None = None
+        if settings.always_on_top:
+            self._topmost_timer = QTimer(self)
+            self._topmost_timer.setInterval(int(settings.topmost_refresh_seconds * 1000))
+            self._topmost_timer.timeout.connect(self._reassert_topmost)
+            self._topmost_timer.start()
         logger.debug(
             "AvatarWindow creada size=%s always_on_top=%s", settings.size_px, settings.always_on_top
         )
@@ -56,6 +69,20 @@ class AvatarWindow(QWidget):
         self._label.resize(pixmap.size())
         self.resize(pixmap.size())
         logger.debug("Avatar muestra emotion=%s talking=%s", emotion, talking)
+
+    def _reassert_topmost(self) -> None:
+        try:
+            ctypes.windll.user32.SetWindowPos(
+                int(self.winId()),
+                _HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_NOOWNERZORDER,
+            )
+        except Exception:
+            logger.debug("No se pudo reafirmar el avatar encima", exc_info=True)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() is Qt.MouseButton.LeftButton:

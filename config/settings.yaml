@@ -52,6 +52,9 @@ perception:
   excluded_applications: []
   ocr_language: es
   summary_max_chars: 400
+  vision_enabled: true
+  vision_max_side: 1024
+  vision_max_age_seconds: 30
 
 memory:
   enabled: true
@@ -74,3 +77,4 @@ avatar:
   position: null
   emotion_decay_seconds: 30
   talking_hold_ms: 300
+  topmost_refresh_seconds: 2.0

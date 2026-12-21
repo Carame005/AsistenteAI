@@ -11,7 +11,8 @@ param(
     [int]$ContextSize = 8192,
     [int]$Parallel = 1,
     [string]$GpuLayers = "auto",
-    [string]$ApiKey = $env:LOCALCOMPANION_LLM_API_KEY
+    [string]$ApiKey = $env:LOCALCOMPANION_LLM_API_KEY,
+    [string]$MmprojPath = $env:LOCALCOMPANION_MMPROJ
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,11 +56,24 @@ if (Test-PortListening 8081) {
     Write-Warning "AIChat parece estar escuchando en el puerto 8081. Con 12 GB de VRAM no caben dos modelos de 12B a la vez."
 }
 
+if ([string]::IsNullOrWhiteSpace($MmprojPath)) {
+    $MmprojPath = Join-Path (Split-Path -Parent $ModelPath) "gemma-4-E4B-it-mmproj.gguf"
+}
+$VisionReady = Test-Path -LiteralPath $MmprojPath
+if (-not $VisionReady) {
+    Write-Warning "No se encontro el proyector de vision en $MmprojPath. El servidor arranca sin vision."
+}
+
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 Write-Host "LocalCompanion llama-server"
 Write-Host "  Binarios (solo lectura): $LlamaDir"
 Write-Host "  Modelo: $ModelPath"
+if ($VisionReady) {
+    Write-Host "  Vision: activa ($MmprojPath)"
+} else {
+    Write-Host "  Vision: desactivada"
+}
 Write-Host "  Escucha: http://${ListenHost}:$Port"
 Write-Host "  Log: $LogFile"
 
@@ -78,6 +92,9 @@ $arguments = @(
     "--log-file", $LogFile,
     "--log-timestamps"
 )
+if ($VisionReady) {
+    $arguments += @("--mmproj", $MmprojPath)
+}
 
 Push-Location $LlamaDir
 try {

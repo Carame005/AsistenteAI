@@ -66,6 +66,7 @@ class ScreenWatcher:
 
     async def tick(self) -> None:
         if not self.still_allowed():
+            self._analyzer.clear_frame()
             logger.debug("Observación omitida: apagada o en pausa")
             return
         window = self._windows.read()
