@@ -60,7 +60,7 @@ Para tiny-voca-es, instala eSpeak NG 1.52.0 y deja `espeak-ng` en el PATH (`espe
 
 ## Micrófono
 
-El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. «Escucha continua» deja el micrófono abierto: cuando dejas de hablar unos 1,5 segundos, lo que dijiste se envía solo. Un ruido muy corto, una tos o un bostezo no se envían. Mientras Airi responde, deja de escuchar para no pillarse a sí misma. La primera activación descarga el modelo `large-v3-turbo` a `models/stt`, unos 800 MB. Espera a que termine: hasta entonces el micrófono todavía no escucha. Si la transcripción va lenta, cambia `stt.model` a `small` en `config/settings.yaml`. En el modo de pulsar, si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
+El modo normal es mantener pulsado «Mantener para hablar» o F9 mientras la ventana tiene el foco. «Escucha continua» deja el micrófono abierto: cuando dejas de hablar unos 1,5 segundos, lo que dijiste se envía solo. Un ruido muy corto, una tos o un bostezo no se envían. Mientras Airi responde, deja de escuchar para no pillarse a sí misma, salvo que marques «Uso auriculares (permite interrumpir hablando)»: entonces puedes cortarla hablando. La primera activación descarga el modelo `large-v3-turbo` a `models/stt`, unos 800 MB. Espera a que termine: hasta entonces el micrófono todavía no escucha. Si la transcripción va lenta, cambia `stt.model` a `small` en `config/settings.yaml`. En el modo de pulsar, si «revisar antes de enviar» está activo, el texto aparece en el cuadro para que lo corrijas.
 
 ## Pantalla
 
@@ -70,7 +70,7 @@ Para ver el avatar encima de un juego, pon el juego en ventana sin bordes. La pa
 
 ## Iniciativa
 
-«Iniciativa» permite comentarios breves cuando la pantalla cambia de forma relevante. Si el texto casi no cambia, también puede comentar cuando han pasado `behavior.periodic_comment_seconds` (60 por defecto; 0 lo desactiva). Solo actúa si la observación también está activa, la aplicación está en reposo y no acabas de escribir, hablar o enviar un mensaje. Hay una pausa mínima entre comentarios (`behavior.global_cooldown_seconds`, 60), otra para no repetir la misma reacción (`behavior.event_cooldown_seconds`, 60) y un máximo por hora (`behavior.max_spontaneous_actions_per_hour`, 40). Esos valores están en `config/settings.yaml`. Un mensaje tuyo cancela el comentario en curso.
+«Iniciativa» permite comentarios breves cuando la pantalla cambia de forma relevante. Si el texto casi no cambia, también puede comentar cuando han pasado `behavior.periodic_comment_seconds` (60 por defecto; 0 lo desactiva). Tras `behavior.idle_initiative_seconds` de silencio (25 por defecto; 0 lo desactiva) puede comentar lo que hay en pantalla o, si la observación está apagada, sacar un tema. Si no respondes, deja de insistir tras `behavior.max_unanswered_initiatives` (2). Los comentarios de pantalla solo salen con la observación activa. En todos los casos la aplicación tiene que estar en reposo y no acabas de escribir, hablar o enviar un mensaje. Hay una pausa mínima entre comentarios de pantalla (`behavior.global_cooldown_seconds`, 60), otra para no repetir la misma reacción (`behavior.event_cooldown_seconds`, 60) y un máximo por hora (`behavior.max_spontaneous_actions_per_hour`, 40). Esos valores están en `config/settings.yaml`. Un mensaje tuyo cancela el comentario en curso.
 
 ## Memoria
 

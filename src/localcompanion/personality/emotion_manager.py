@@ -9,10 +9,13 @@ from collections.abc import Callable
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
     AIResponseCompleted,
+    AIResponseDelta,
     AvatarExpressionChanged,
     BaseEvent,
     EventType,
+    SpeechMouthChanged,
     TTSCompleted,
+    TTSSentenceStarted,
 )
 from localcompanion.personality.emotion import DEFAULT_EMOTION, Emotion
 
@@ -41,15 +44,19 @@ class EmotionManager:
 
     def start(self) -> None:
         self._bus.subscribe(EventType.AI_RESPONSE_STARTED, self._on_started)
+        self._bus.subscribe(EventType.AI_RESPONSE_DELTA, self._on_delta)
         self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
-        self._bus.subscribe(EventType.TTS_STARTED, self._on_tts_started)
+        self._bus.subscribe(EventType.TTS_SENTENCE_STARTED, self._on_sentence)
+        self._bus.subscribe(EventType.SPEECH_MOUTH_CHANGED, self._on_mouth)
         self._bus.subscribe(EventType.TTS_COMPLETED, self._on_tts_completed)
         logger.debug("EmotionManager suscrito")
 
     async def close(self) -> None:
         self._bus.unsubscribe(EventType.AI_RESPONSE_STARTED, self._on_started)
+        self._bus.unsubscribe(EventType.AI_RESPONSE_DELTA, self._on_delta)
         self._bus.unsubscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
-        self._bus.unsubscribe(EventType.TTS_STARTED, self._on_tts_started)
+        self._bus.unsubscribe(EventType.TTS_SENTENCE_STARTED, self._on_sentence)
+        self._bus.unsubscribe(EventType.SPEECH_MOUTH_CHANGED, self._on_mouth)
         self._bus.unsubscribe(EventType.TTS_COMPLETED, self._on_tts_completed)
         await self._cancel_task("_decay_task")
         await self._cancel_task("_hold_task")
@@ -63,6 +70,13 @@ class EmotionManager:
         logger.debug("Emoción: hablando")
         await self._publish()
 
+    async def _on_delta(self, event: BaseEvent) -> None:
+        if self._voice_drives_talking() or not isinstance(event, AIResponseDelta):
+            return
+        if not event.emotion:
+            return
+        await self._set_emotion(event.emotion)
+
     async def _on_completed(self, event: BaseEvent) -> None:
         if not isinstance(event, AIResponseCompleted):
             return
@@ -71,34 +85,53 @@ class EmotionManager:
                 self.talking = False
                 await self._publish()
             return
-        if event.emotion:
-            try:
-                self.emotion = Emotion(event.emotion)
-            except ValueError:
-                logger.warning("Emoción recibida no válida %r; se usa happy", event.emotion)
-                self.emotion = DEFAULT_EMOTION
+        if event.emotion and not self._voice_drives_talking():
+            await self._set_emotion(event.emotion)
+        elif event.emotion and self.emotion.value != event.emotion:
+            # La voz ya fue cambiando la emoción frase a frase; al cerrar se
+            # conserva la última, salvo que no hubiera voz usable.
+            pass
         logger.debug("Emoción fijada: %s", self.emotion)
         await self._publish()
         if not self._voice_drives_talking():
             self._hold_task = asyncio.create_task(self._release_talking(), name="emotion-talking")
         self._restart_decay()
 
-    async def _on_tts_started(self, event: BaseEvent) -> None:
-        if not self._voice_drives_talking():
+    async def _on_sentence(self, event: BaseEvent) -> None:
+        if not self._voice_drives_talking() or not isinstance(event, TTSSentenceStarted):
             return
-        await self._cancel_task("_hold_task")
-        self.talking = True
-        logger.debug("Emoción: hablando por TTS")
+        await self._set_emotion(event.emotion)
+
+    async def _on_mouth(self, event: BaseEvent) -> None:
+        if not self._voice_drives_talking() or not isinstance(event, SpeechMouthChanged):
+            return
+        if self.talking is event.open:
+            return
+        self.talking = event.open
+        logger.debug("Emoción: boca abierta=%s", event.open)
         await self._publish()
 
     async def _on_tts_completed(self, event: BaseEvent) -> None:
         if not self._voice_drives_talking() or not isinstance(event, TTSCompleted):
             return
-        if event.cancelled:
+        if self.talking:
             self.talking = False
             await self._publish()
+        if not event.cancelled:
+            self._restart_decay()
+
+    async def _set_emotion(self, value: str) -> None:
+        try:
+            emotion = Emotion(value)
+        except ValueError:
+            logger.warning("Emoción recibida no válida %r; se usa happy", value)
+            emotion = DEFAULT_EMOTION
+        if emotion is self.emotion:
             return
-        self._hold_task = asyncio.create_task(self._release_talking(), name="emotion-talking")
+        self.emotion = emotion
+        logger.debug("Emoción fijada: %s", self.emotion)
+        await self._publish()
+        self._restart_decay()
 
     async def _release_talking(self) -> None:
         try:

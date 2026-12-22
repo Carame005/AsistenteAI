@@ -68,7 +68,7 @@ class QtBridge(QObject):
         self.response_started.emit()
 
     async def _on_delta(self, event: BaseEvent) -> None:
-        if isinstance(event, AIResponseDelta):
+        if isinstance(event, AIResponseDelta) and event.text:
             self.response_delta.emit(event.text)
 
     async def _on_completed(self, event: BaseEvent) -> None:

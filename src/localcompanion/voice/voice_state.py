@@ -24,6 +24,7 @@ class VoiceState(BaseModel):
     output_device: int | None = None
     input_device: int | None = None
     listen_mode: str | None = None
+    headphones_mode: bool | None = None
     muted: bool = False
 
 

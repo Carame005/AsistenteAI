@@ -15,7 +15,7 @@ DEFAULT_SYSTEM_PROMPT_PATH = Path("config/AIRI_SYSTEM_PROMPT.MD")
 
 APPLICATION_RULES = (
     (
-        "Empieza cada respuesta con una etiqueta de emoción entre corchetes, "
+        "Empieza cada frase con una etiqueta de emoción entre corchetes, "
         "solo una de: [happy], [angry], [embarrassed], [sad]. "
         "Después escribe únicamente el texto que debe leer el usuario."
     ),

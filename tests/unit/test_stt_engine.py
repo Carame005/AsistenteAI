@@ -86,3 +86,50 @@ def test_hallucination_phrases_are_discarded() -> None:
     model = FakeModel([FakeSegment("¡Suscríbete!")], duration=0.8)
     result = _engine()._transcribe_sync(model, np.zeros(8000, dtype=np.float32))
     assert result.text == ""
+
+
+def test_cuda_falls_back_to_cpu_when_vram_is_tight(monkeypatch) -> None:  # noqa: ANN001
+    engine = FasterWhisperEngine(
+        model="large-v3-turbo",
+        device="cuda",
+        compute_type="int8",
+        language="es",
+        models_dir=__import__("pathlib").Path("models/stt"),
+        vram_budget_mb=10500,
+    )
+    monkeypatch.setattr(
+        "localcompanion.voice.stt.stt_engine.read_vram_mb",
+        lambda: (9800, 12288),
+    )
+    monkeypatch.setattr("localcompanion.voice.stt.stt_engine.register_cuda_dlls", lambda: None)
+    assert engine._resolve_device() == ("cpu", "int8")
+    assert engine.notice is not None
+
+
+def test_cuda_load_failure_falls_back_to_cpu(monkeypatch) -> None:  # noqa: ANN001
+    engine = FasterWhisperEngine(
+        model="large-v3-turbo",
+        device="cuda",
+        compute_type="float16",
+        language="es",
+        models_dir=__import__("pathlib").Path("models/stt"),
+    )
+    monkeypatch.setattr(engine, "_resolve_device", lambda: ("cuda", "float16"))
+    calls: list[str] = []
+
+    class Boom:
+        def __init__(self, *_args, **kwargs):  # noqa: ANN003
+            calls.append(str(kwargs.get("device")))
+            if kwargs.get("device") == "cuda":
+                raise RuntimeError("cublas missing")
+
+    import sys
+    import types
+
+    fake = types.ModuleType("faster_whisper")
+    fake.WhisperModel = Boom  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+    model = engine._load_sync()
+    assert isinstance(model, Boom)
+    assert calls == ["cuda", "cpu"]
+    assert engine._device == "cpu"

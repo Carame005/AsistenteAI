@@ -6,6 +6,7 @@ import asyncio
 import logging
 import threading
 import wave
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -29,11 +30,23 @@ class AudioPlayer:
     def playing(self) -> bool:
         return self._playing
 
-    async def play(self, samples: np.ndarray, sample_rate: int) -> None:
+    async def play(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        on_level: Callable[[float], None] | None = None,
+    ) -> None:
         self._cancel.clear()
         self._playing = True
+        loop = asyncio.get_running_loop()
+
+        def report(level: float) -> None:
+            if on_level is None:
+                return
+            loop.call_soon_threadsafe(on_level, level)
+
         try:
-            await asyncio.to_thread(self._play_blocking, samples, sample_rate)
+            await asyncio.to_thread(self._play_blocking, samples, sample_rate, report)
         finally:
             self._playing = False
 
@@ -45,7 +58,12 @@ class AudioPlayer:
         self._cancel.set()
         logger.debug("Reproducción cancelada")
 
-    def _play_blocking(self, samples: np.ndarray, sample_rate: int) -> None:
+    def _play_blocking(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        on_level: Callable[[float], None] | None = None,
+    ) -> None:
         audio = np.asarray(samples)
         if audio.dtype == np.int16:
             audio = audio.astype(np.float32) / 32768.0
@@ -66,7 +84,11 @@ class AudioPlayer:
                 if self._cancel.is_set():
                     logger.debug("Salida de audio detenida por cancelación")
                     return
-                stream.write(audio[offset : offset + _BLOCK])
+                block = audio[offset : offset + _BLOCK]
+                if on_level is not None and len(block):
+                    rms = float(np.sqrt(np.mean(np.square(block))))
+                    on_level(rms)
+                stream.write(block)
                 offset += _BLOCK
 
 

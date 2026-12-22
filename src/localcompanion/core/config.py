@@ -75,6 +75,9 @@ class STTSettings(_Section):
     max_record_seconds: float = Field(default=30, gt=0)
     review_before_send: bool = True
     interrupt_tts: bool = True
+    headphones_mode: bool = False
+    barge_in_min_speech_ms: int = Field(default=300, gt=0)
+    vram_budget_mb: int = Field(default=10500, gt=0)
 
 
 class PerceptionSettings(_Section):
@@ -106,6 +109,8 @@ class BehaviorSettings(_Section):
     user_activity_grace_seconds: float = Field(default=20, ge=0)
     min_summary_change: float = Field(default=0.3, ge=0, le=1)
     periodic_comment_seconds: float = Field(default=60, ge=0)
+    idle_initiative_seconds: float = Field(default=25, ge=0)
+    max_unanswered_initiatives: int = Field(default=2, ge=0)
 
 
 class AvatarPosition(_Section):
@@ -122,6 +127,8 @@ class AvatarSettings(_Section):
     emotion_decay_seconds: float = Field(default=30, gt=0)
     talking_hold_ms: int = Field(default=300, ge=0)
     topmost_refresh_seconds: float = Field(default=2.0, gt=0)
+    mouth_open_threshold: float = Field(default=0.02, gt=0)
+    mouth_close_ms: int = Field(default=80, ge=0)
 
 
 class Settings(_Section):

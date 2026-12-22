@@ -337,6 +337,7 @@ class VoiceSettingsDialog(QDialog):
                 output_device=voice.output_device,
                 input_device=microphone,
                 listen_mode=previous.listen_mode,
+                headphones_mode=previous.headphones_mode,
                 muted=muted,
             )
         )

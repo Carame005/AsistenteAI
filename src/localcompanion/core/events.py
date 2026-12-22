@@ -23,7 +23,9 @@ class EventType(StrEnum):
     AI_RESPONSE_COMPLETED = "AI_RESPONSE_COMPLETED"
     LLM_STATUS_CHANGED = "LLM_STATUS_CHANGED"
     TTS_STARTED = "TTS_STARTED"
+    TTS_SENTENCE_STARTED = "TTS_SENTENCE_STARTED"
     TTS_COMPLETED = "TTS_COMPLETED"
+    SPEECH_MOUTH_CHANGED = "SPEECH_MOUTH_CHANGED"
     AVATAR_EXPRESSION_CHANGED = "AVATAR_EXPRESSION_CHANGED"
     AUTONOMOUS_ACTION_REQUESTED = "AUTONOMOUS_ACTION_REQUESTED"
     AUTONOMOUS_ACTION_APPROVED = "AUTONOMOUS_ACTION_APPROVED"
@@ -83,6 +85,7 @@ class AIResponseDelta(BaseEvent):
     type: Literal[EventType.AI_RESPONSE_DELTA] = EventType.AI_RESPONSE_DELTA
     request_id: str
     text: str
+    emotion: str | None = None
 
 
 class AIResponseCompleted(BaseEvent):
@@ -111,10 +114,21 @@ class TTSStarted(BaseEvent):
     request_id: str
 
 
+class TTSSentenceStarted(BaseEvent):
+    type: Literal[EventType.TTS_SENTENCE_STARTED] = EventType.TTS_SENTENCE_STARTED
+    request_id: str
+    emotion: str
+
+
 class TTSCompleted(BaseEvent):
     type: Literal[EventType.TTS_COMPLETED] = EventType.TTS_COMPLETED
     request_id: str
     cancelled: bool = False
+
+
+class SpeechMouthChanged(BaseEvent):
+    type: Literal[EventType.SPEECH_MOUTH_CHANGED] = EventType.SPEECH_MOUTH_CHANGED
+    open: bool
 
 
 class UserSpeechDetected(BaseEvent):

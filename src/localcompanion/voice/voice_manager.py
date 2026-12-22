@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
 
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
@@ -14,11 +18,14 @@ from localcompanion.core.events import (
     BaseEvent,
     ErrorOccurred,
     EventType,
+    SpeechMouthChanged,
     TTSCompleted,
+    TTSSentenceStarted,
     TTSStarted,
 )
 from localcompanion.core.logging_setup import private
 from localcompanion.core.state_manager import AppState, StateManager
+from localcompanion.personality.emotion import DEFAULT_EMOTION
 from localcompanion.voice.engines.base_engine import TTSBackend
 from localcompanion.voice.playback.audio_player import AudioPlayer
 from localcompanion.voice.sentence_splitter import SentenceSplitter
@@ -26,6 +33,60 @@ from localcompanion.voice.sentence_splitter import SentenceSplitter
 logger = logging.getLogger(__name__)
 
 QUEUE_SIZE = 16
+AUDIO_QUEUE_SIZE = 2
+
+
+@dataclass(frozen=True)
+class _SpokenSentence:
+    text: str
+    emotion: str
+
+
+@dataclass(frozen=True)
+class _ReadyAudio:
+    samples: np.ndarray
+    sample_rate: int
+    emotion: str
+    generation: int
+
+
+@dataclass(frozen=True)
+class _SpeechEnd:
+    generation: int
+
+
+class MouthGate:
+    """Abre la boca por encima del umbral y la cierra tras un silencio corto."""
+
+    def __init__(self, threshold: float, close_ms: int) -> None:
+        self.threshold = threshold
+        self.close_ms = close_ms
+        self.open = False
+        self._below_since: float | None = None
+
+    def reset(self) -> bool:
+        changed = self.open
+        self.open = False
+        self._below_since = None
+        return changed
+
+    def update(self, rms: float, now: float) -> bool | None:
+        if rms >= self.threshold:
+            self._below_since = None
+            if self.open:
+                return None
+            self.open = True
+            return True
+        if not self.open:
+            return None
+        if self._below_since is None:
+            self._below_since = now
+            return None
+        if (now - self._below_since) * 1000 < self.close_ms:
+            return None
+        self.open = False
+        self._below_since = None
+        return False
 
 
 class VoiceManager:
@@ -43,6 +104,8 @@ class VoiceManager:
         speech_rate: float,
         muted: bool = False,
         is_paused: Callable[[], bool] | None = None,
+        mouth_open_threshold: float = 0.02,
+        mouth_close_ms: int = 80,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -54,8 +117,13 @@ class VoiceManager:
         self.muted = muted
         self._is_paused = is_paused or (lambda: False)
         self._splitter = SentenceSplitter()
-        self._queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=QUEUE_SIZE)
-        self._worker: asyncio.Task[None] | None = None
+        self._emotion = DEFAULT_EMOTION.value
+        self._text_queue: asyncio.Queue[_SpokenSentence | None] = asyncio.Queue(maxsize=QUEUE_SIZE)
+        self._audio_queue: asyncio.Queue[_ReadyAudio | _SpeechEnd] = asyncio.Queue(
+            maxsize=AUDIO_QUEUE_SIZE
+        )
+        self._synth_task: asyncio.Task[None] | None = None
+        self._play_task: asyncio.Task[None] | None = None
         self._request_id: str | None = None
         self._generation = 0
         self._speaking = False
@@ -63,6 +131,7 @@ class VoiceManager:
         self._queued = False
         self._reported: set[str] = set()
         self._closed = False
+        self._mouth = MouthGate(mouth_open_threshold, mouth_close_ms)
 
     @property
     def can_speak(self) -> bool:
@@ -72,7 +141,8 @@ class VoiceManager:
         self._bus.subscribe(EventType.AI_RESPONSE_STARTED, self._on_started)
         self._bus.subscribe(EventType.AI_RESPONSE_DELTA, self._on_delta)
         self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
-        self._worker = asyncio.create_task(self._run(), name="voice-manager")
+        self._synth_task = asyncio.create_task(self._synth_loop(), name="voice-synth")
+        self._play_task = asyncio.create_task(self._play_loop(), name="voice-play")
         logger.debug("VoiceManager suscrito")
 
     async def close(self) -> None:
@@ -81,22 +151,26 @@ class VoiceManager:
         self._bus.unsubscribe(EventType.AI_RESPONSE_DELTA, self._on_delta)
         self._bus.unsubscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
         await self.cancel(reason="shutdown")
-        worker = self._worker
-        self._worker = None
-        if worker is not None:
-            worker.cancel()
+        for task in (self._synth_task, self._play_task):
+            if task is None:
+                continue
+            task.cancel()
             try:
-                await worker
+                await task
             except asyncio.CancelledError:
                 pass
+        self._synth_task = None
+        self._play_task = None
         await self._engine.unload()
         logger.debug("VoiceManager cerrado")
 
     async def cancel(self, reason: str = "cancel") -> None:
         self._generation += 1
         self._splitter.reset()
-        self._drain_queue()
+        self._drain(self._text_queue)
+        self._drain(self._audio_queue)
         self._player.cancel()
+        await self._close_mouth()
         if self._speaking and self._request_id is not None:
             request_id = self._request_id
             self._speaking = False
@@ -111,10 +185,11 @@ class VoiceManager:
         if not isinstance(event, AIResponseStarted):
             return
         self._llm_active = True
-        if self._speaking or not self._queue.empty():
+        if self._speaking or not self._text_queue.empty() or not self._audio_queue.empty():
             await self.cancel(reason="new_response")
         self._request_id = event.request_id
         self._splitter.reset()
+        self._emotion = DEFAULT_EMOTION.value
         self._queued = False
 
     async def _on_delta(self, event: BaseEvent) -> None:
@@ -122,8 +197,10 @@ class VoiceManager:
             return
         if self._is_paused():
             return
+        if event.emotion:
+            self._emotion = event.emotion
         for sentence in self._splitter.feed(event.text):
-            self._enqueue(sentence)
+            self._enqueue(_SpokenSentence(sentence, self._emotion))
 
     async def _on_completed(self, event: BaseEvent) -> None:
         if not isinstance(event, AIResponseCompleted):
@@ -140,41 +217,82 @@ class VoiceManager:
         if not sentences and not self._queued and event.text.strip():
             sentences = [event.text.strip()]
         for sentence in sentences:
-            self._enqueue(sentence)
+            self._enqueue(_SpokenSentence(sentence, self._emotion))
         self._enqueue(None)
 
-    def _enqueue(self, item: str | None) -> None:
+    def _enqueue(self, item: _SpokenSentence | None) -> None:
         try:
-            self._queue.put_nowait(item)
+            self._text_queue.put_nowait(item)
         except asyncio.QueueFull:
             logger.warning("Cola de voz llena; se omite una frase")
             return
-        if item:
+        if item is not None:
             self._queued = True
 
-    def _drain_queue(self) -> None:
+    def _drain(self, queue: asyncio.Queue) -> None:  # noqa: ANN001
         while True:
             try:
-                self._queue.get_nowait()
+                queue.get_nowait()
             except asyncio.QueueEmpty:
                 return
 
-    async def _run(self) -> None:
+    async def _synth_loop(self) -> None:
         try:
             while not self._closed:
-                item = await self._queue.get()
+                item = await self._text_queue.get()
                 generation = self._generation
                 if item is None:
-                    await self._finish_if_current(generation)
+                    await self._put_audio(_SpeechEnd(generation), generation)
                     continue
-                await self._speak_sentence(item, generation)
+                await self._synthesize(item, generation)
         except asyncio.CancelledError:
-            logger.debug("Bucle de VoiceManager detenido")
+            logger.debug("Síntesis de VoiceManager detenida")
             raise
 
-    async def _speak_sentence(self, sentence: str, generation: int) -> None:
+    async def _play_loop(self) -> None:
+        try:
+            while not self._closed:
+                item = await self._audio_queue.get()
+                if isinstance(item, _SpeechEnd):
+                    await self._finish_if_current(item.generation)
+                    continue
+                await self._play_sentence(item)
+        except asyncio.CancelledError:
+            logger.debug("Reproducción de VoiceManager detenida")
+            raise
+
+    async def _synthesize(self, sentence: _SpokenSentence, generation: int) -> None:
         voice_id = self.active_voice_id
         if voice_id is None or generation != self._generation:
+            return
+        try:
+            logger.debug("Sintetizando frase texto=%s", private(sentence.text))
+            samples, sample_rate = await self._engine.synthesize(
+                sentence.text,
+                voice_id,
+                speech_rate=self.speech_rate,
+            )
+            if generation != self._generation:
+                return
+            await self._put_audio(
+                _ReadyAudio(samples, sample_rate, sentence.emotion, generation),
+                generation,
+            )
+        except Exception as exc:
+            logger.exception("Fallo del motor de voz")
+            await self._report(exc)
+            await self.cancel(reason="engine_error")
+
+    async def _put_audio(self, item: _ReadyAudio | _SpeechEnd, generation: int) -> None:
+        while generation == self._generation and not self._closed:
+            try:
+                self._audio_queue.put_nowait(item)
+                return
+            except asyncio.QueueFull:
+                await asyncio.sleep(0.01)
+
+    async def _play_sentence(self, item: _ReadyAudio) -> None:
+        if item.generation != self._generation:
             return
         request_id = self._request_id or "voice"
         try:
@@ -182,19 +300,32 @@ class VoiceManager:
                 self._speaking = True
                 await self._enter_speaking()
                 await self._bus.publish(TTSStarted(source="voice_manager", request_id=request_id))
-            logger.debug("Sintetizando frase texto=%s", private(sentence))
-            samples, sample_rate = await self._engine.synthesize(
-                sentence,
-                voice_id,
-                speech_rate=self.speech_rate,
+            await self._bus.publish(
+                TTSSentenceStarted(
+                    source="voice_manager",
+                    request_id=request_id,
+                    emotion=item.emotion,
+                )
             )
-            if generation != self._generation:
-                return
-            await self._player.play(samples, sample_rate)
+            await self._player.play(item.samples, item.sample_rate, on_level=self._on_level)
+            await self._close_mouth()
         except Exception as exc:
-            logger.exception("Fallo del motor de voz")
+            logger.exception("Fallo al reproducir la voz")
             await self._report(exc)
             await self.cancel(reason="engine_error")
+
+    def _on_level(self, rms: float) -> None:
+        changed = self._mouth.update(rms, time.monotonic())
+        if changed is None:
+            return
+        asyncio.create_task(self._publish_mouth(changed), name="voice-mouth")
+
+    async def _publish_mouth(self, open_: bool) -> None:
+        await self._bus.publish(SpeechMouthChanged(source="voice_manager", open=open_))
+
+    async def _close_mouth(self) -> None:
+        if self._mouth.reset():
+            await self._publish_mouth(False)
 
     async def _finish_if_current(self, generation: int) -> None:
         if generation != self._generation or not self._speaking:
@@ -208,6 +339,7 @@ class VoiceManager:
         request_id = self._request_id or "voice"
         self._speaking = False
         self._request_id = None
+        await self._close_mouth()
         await self._bus.publish(
             TTSCompleted(source="voice_manager", request_id=request_id, cancelled=False)
         )

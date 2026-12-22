@@ -329,6 +329,9 @@ def test_spontaneous_instruction_is_concrete_and_avoids_repeats() -> None:
     reaction = _spontaneous_instruction("REACTION", "Aplicación: chrome.exe", ())
     assert "Puedes mencionar brevemente a qué ha cambiado el usuario." in reaction
     assert "No nombres el juego ni la aplicación." not in reaction
+    silence = _spontaneous_instruction("CONVERSATION", "", ())
+    assert "Llevas un rato en silencio" in silence
+    assert "Saca un tema nuevo" in silence
 
 
 async def test_spontaneous_comment_is_remembered_for_the_next_one() -> None:

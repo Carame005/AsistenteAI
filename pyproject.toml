@@ -23,6 +23,12 @@ dependencies = [
     "winrt-windows-storage-streams>=4!10.0.28000.3231",
 ]
 
+[project.optional-dependencies]
+gpu = [
+    "nvidia-cublas-cu12==12.9.2.10",
+    "nvidia-cudnn-cu12==9.29.0.40",
+]
+
 [dependency-groups]
 dev = [
     "psutil>=7.2.2",

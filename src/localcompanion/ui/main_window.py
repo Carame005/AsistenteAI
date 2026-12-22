@@ -42,6 +42,7 @@ class ChatWindow(QMainWindow):
         on_talk_release: Callable[[], None] | None = None,
         on_mic_toggle: Callable[[bool], None] | None = None,
         on_listen_mode: Callable[[bool], None] | None = None,
+        on_headphones: Callable[[bool], None] | None = None,
         on_observation_toggle: Callable[[bool], None] | None = None,
         on_observation_settings: Callable[[], None] | None = None,
         on_memory: Callable[[], None] | None = None,
@@ -61,6 +62,7 @@ class ChatWindow(QMainWindow):
         self._on_talk_release = on_talk_release
         self._on_mic_toggle = on_mic_toggle
         self._on_listen_mode = on_listen_mode
+        self._on_headphones = on_headphones
         self._continuous = False
         self._on_observation_toggle = on_observation_toggle
         self._on_observation_settings = on_observation_settings
@@ -87,6 +89,7 @@ class ChatWindow(QMainWindow):
         self.talk_button = QPushButton("Mantener para hablar")
         self.mic_box = QCheckBox("Micrófono")
         self.continuous_box = QCheckBox("Escucha continua")
+        self.headphones_box = QCheckBox("Uso auriculares (permite interrumpir hablando)")
         self.listen_label = QLabel("Micrófono: apagado")
         self.observe_box = QCheckBox("Observar pantalla")
         self.observe_label = QLabel("Pantalla: apagada")
@@ -108,6 +111,7 @@ class ChatWindow(QMainWindow):
         buttons.addWidget(self.talk_button)
         buttons.addWidget(self.mic_box)
         buttons.addWidget(self.continuous_box)
+        buttons.addWidget(self.headphones_box)
         buttons.addWidget(self.observe_box)
         buttons.addWidget(self.observe_button)
         buttons.addWidget(self.memory_button)
@@ -154,6 +158,9 @@ class ChatWindow(QMainWindow):
         self.continuous_box.toggled.connect(self._listen_mode)
         if self._on_listen_mode is None:
             self.continuous_box.setEnabled(False)
+        self.headphones_box.toggled.connect(self._headphones)
+        if self._on_headphones is None:
+            self.headphones_box.setEnabled(False)
         self.observe_box.toggled.connect(self._observe_toggle)
         if self._on_observation_toggle is None:
             self.observe_box.setEnabled(False)
@@ -236,6 +243,15 @@ class ChatWindow(QMainWindow):
             self.listen_label.setText("Micrófono: escucha continua")
         else:
             self.listen_label.setText("Micrófono: activo")
+
+    def set_headphones_mode(self, enabled: bool) -> None:
+        self.headphones_box.blockSignals(True)
+        self.headphones_box.setChecked(enabled)
+        self.headphones_box.blockSignals(False)
+
+    def _headphones(self, enabled: bool) -> None:
+        if self._on_headphones is not None:
+            self._on_headphones(enabled)
 
     def _listen_mode(self, continuous: bool) -> None:
         self._continuous = continuous

@@ -67,6 +67,7 @@ async def _ready(
             user_activity_grace_seconds=20,
             min_summary_change=0.3,
             periodic_comment_seconds=0,
+            idle_initiative_seconds=0,
         ),
         initiative_enabled=enabled,
         observation_enabled=lambda: observation,
@@ -140,6 +141,7 @@ async def test_global_and_event_cooldowns() -> None:
         user_activity_grace_seconds=0,
         min_summary_change=0.3,
         max_spontaneous_actions_per_hour=8,
+        idle_initiative_seconds=0,
     )
     bus, _state, manager, conversation, clock, _approved, rejected = await _ready(settings=settings)
     try:
@@ -166,6 +168,7 @@ async def test_hourly_limit() -> None:
         user_activity_grace_seconds=0,
         min_summary_change=0.1,
         max_spontaneous_actions_per_hour=1,
+        idle_initiative_seconds=0,
     )
     bus, _state, manager, conversation, clock, _approved, rejected = await _ready(settings=settings)
     try:
@@ -185,6 +188,7 @@ async def test_user_activity_and_non_idle_block() -> None:
         event_cooldown_seconds=0,
         user_activity_grace_seconds=20,
         min_summary_change=0.1,
+        idle_initiative_seconds=0,
     )
     bus, state, manager, conversation, clock, _approved, rejected = await _ready(settings=settings)
     try:
@@ -209,6 +213,8 @@ async def test_periodic_comment_passes_with_a_small_summary_change() -> None:
         min_summary_change=0.3,
         max_spontaneous_actions_per_hour=40,
         periodic_comment_seconds=60,
+        idle_initiative_seconds=0,
+        max_unanswered_initiatives=8,
     )
     bus, _state, manager, conversation, clock, approved, _rejected = await _ready(settings=settings)
     summary = "Aplicación: isaac.exe | Texto: the binding of isaac"
@@ -236,6 +242,7 @@ async def test_periodic_comment_still_respects_global_cooldown() -> None:
         min_summary_change=0.3,
         max_spontaneous_actions_per_hour=40,
         periodic_comment_seconds=60,
+        idle_initiative_seconds=0,
     )
     bus, _state, manager, conversation, clock, _approved, rejected = await _ready(settings=settings)
     summary = "Aplicación: isaac.exe | Texto: sala"
@@ -258,6 +265,80 @@ async def test_user_message_cancels_spontaneous_comment() -> None:
         await bus.publish(UserMessage(source="test", text="espera"))
         await _settle()
         assert conversation.cancelled == 1
+    finally:
+        manager.close()
+        await bus.close()
+
+
+async def test_idle_timer_comments_screen_or_starts_a_topic() -> None:
+    settings = BehaviorSettings(
+        global_cooldown_seconds=90,
+        event_cooldown_seconds=600,
+        user_activity_grace_seconds=0,
+        idle_initiative_seconds=25,
+        max_unanswered_initiatives=2,
+        max_spontaneous_actions_per_hour=8,
+    )
+    bus, _state, manager, conversation, clock, approved, rejected = await _ready(
+        settings=settings,
+        observation=True,
+    )
+    try:
+        manager._last_summary = "sala actual"
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert conversation.calls == [("COMMENT", "sala actual")]
+        assert approved
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 2
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 2
+        assert rejected[-1].reason == "sin_respuesta"
+    finally:
+        manager.close()
+        await bus.close()
+
+    bus, _state, manager, conversation, clock, approved, _rejected = await _ready(
+        settings=settings,
+        observation=False,
+    )
+    try:
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert conversation.calls == [("CONVERSATION", "")]
+        assert approved
+    finally:
+        manager.close()
+        await bus.close()
+
+
+async def test_user_reply_resets_unanswered_initiatives() -> None:
+    settings = BehaviorSettings(
+        user_activity_grace_seconds=0,
+        idle_initiative_seconds=25,
+        max_unanswered_initiatives=1,
+        global_cooldown_seconds=0,
+        max_spontaneous_actions_per_hour=8,
+    )
+    bus, _state, manager, conversation, clock, _approved, rejected = await _ready(settings=settings)
+    try:
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 1
+        await bus.publish(UserMessage(source="test", text="sigo aquí"))
+        await _settle()
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 2
+        assert all(item.reason != "sin_respuesta" for item in rejected)
     finally:
         manager.close()
         await bus.close()

@@ -105,6 +105,9 @@ async def _run(qt_app: QApplication) -> None:
                     logging.getLogger(__name__).exception("No se pudo preparar el modelo STT")
                     window.mic_box.setChecked(False)
                     return
+                notice = companion.speech.stt_notice
+                if notice:
+                    window.history.append(notice)
             await companion.speech.set_enabled(enabled)
 
         asyncio.create_task(apply(), name="speech-mic")
@@ -120,6 +123,13 @@ async def _run(qt_app: QApplication) -> None:
             await companion.speech.set_listen_mode(mode)
 
         asyncio.create_task(apply(), name="speech-listen-mode")
+
+    def headphones_mode(enabled: bool) -> None:
+        if companion.speech is None:
+            return
+        companion.speech.set_headphones_mode(enabled)
+        current = load_voice_state()
+        save_voice_state(current.model_copy(update={"headphones_mode": enabled}))
 
     def observe_toggle(enabled: bool) -> None:
         if companion.screen_watcher is None:
@@ -186,6 +196,7 @@ async def _run(qt_app: QApplication) -> None:
         on_talk_release=talk_release,
         on_mic_toggle=mic_toggle,
         on_listen_mode=listen_mode,
+        on_headphones=headphones_mode,
         on_observation_toggle=observe_toggle,
         on_observation_settings=open_observation,
         on_memory=open_memory,
@@ -199,6 +210,7 @@ async def _run(qt_app: QApplication) -> None:
         window.mute_box.setChecked(companion.voice.muted)
     if companion.settings is not None:
         window.set_listen_mode(companion.settings.stt.listen_mode == "continuous")
+        window.set_headphones_mode(companion.settings.stt.headphones_mode)
     if companion.screen_watcher is not None:
         window.observe_box.setChecked(companion.screen_watcher.enabled)
     if companion.behavior is not None:

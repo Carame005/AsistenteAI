@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
+import os
 import re
+import subprocess
 import unicodedata
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -36,6 +39,8 @@ _SHORT_GREETING_SECONDS = 1.5
 _NO_SPEECH = 0.6
 _LOG_PROB = -1.0
 _NON_WORD = re.compile(r"[^\w]+", re.UNICODE)
+_STT_VRAM_MB = 1600
+_CUDA_PACKAGES = ("nvidia.cublas", "nvidia.cudnn", "nvidia.cuda_runtime")
 
 
 class Transcription(BaseModel):
@@ -86,8 +91,55 @@ def _keep_segment(segment: object) -> bool:
     return float(no_speech) <= _NO_SPEECH and float(avg_logprob) >= _LOG_PROB
 
 
+def register_cuda_dlls() -> None:
+    """Añade al proceso las DLL de CUDA instaladas con el extra gpu."""
+    add_directory = getattr(os, "add_dll_directory", None)
+    if add_directory is None:
+        return
+    for name in _CUDA_PACKAGES:
+        spec = importlib.util.find_spec(name)
+        if spec is None or not spec.submodule_search_locations:
+            continue
+        root = Path(next(iter(spec.submodule_search_locations)))
+        for candidate in (root / "bin", root / "lib", root):
+            if candidate.is_dir():
+                add_directory(str(candidate))
+                logger.debug("DLL CUDA registradas en %s", candidate)
+                break
+
+
+def read_vram_mb() -> tuple[int, int] | None:
+    """Devuelve (usada, total) en MiB, o None si nvidia-smi no responde."""
+    try:
+        completed = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        logger.warning("No se pudo consultar la VRAM con nvidia-smi")
+        return None
+    if completed.returncode != 0 or not completed.stdout.strip():
+        logger.warning("nvidia-smi no devolvió el uso de VRAM")
+        return None
+    first = completed.stdout.strip().splitlines()[0]
+    parts = [part.strip() for part in first.split(",")]
+    if len(parts) < 2:
+        return None
+    try:
+        return int(float(parts[0])), int(float(parts[1]))
+    except ValueError:
+        return None
+
+
 class FasterWhisperEngine(STTEngine):
-    """faster-whisper en CPU int8. La carga es diferida y no usa la GPU."""
+    """faster-whisper. Por defecto CPU int8; CUDA float16 es opcional."""
 
     def __init__(
         self,
@@ -98,17 +150,19 @@ class FasterWhisperEngine(STTEngine):
         language: str,
         models_dir: Path,
         initial_prompt: str = DEFAULT_INITIAL_PROMPT,
+        vram_budget_mb: int = 10500,
     ) -> None:
         self._model_name = model
-        if device != "cpu":
-            logger.warning("STT solo se ejecuta en CPU; se ignora device=%s", device)
+        self._requested_device = device
         self._device = "cpu"
         self._compute_type = compute_type
         self._language = language
         self._models_dir = Path(models_dir)
         self._initial_prompt = initial_prompt
+        self._vram_budget_mb = vram_budget_mb
         self._model = None
         self._lock = asyncio.Lock()
+        self.notice: str | None = None
 
     async def load(self) -> None:
         async with self._lock:
@@ -136,12 +190,53 @@ class FasterWhisperEngine(STTEngine):
     def _load_sync(self):
         from faster_whisper import WhisperModel
 
-        return WhisperModel(
-            self._model_name,
-            device=self._device,
-            compute_type=self._compute_type,
-            download_root=str(self._models_dir),
-        )
+        device, compute_type = self._resolve_device()
+        self._device = device
+        self._compute_type = compute_type
+        try:
+            return WhisperModel(
+                self._model_name,
+                device=device,
+                compute_type=compute_type,
+                download_root=str(self._models_dir),
+            )
+        except Exception:
+            if device != "cuda":
+                raise
+            logger.warning("No se pudo cargar el STT en GPU; se usa CPU", exc_info=True)
+            self.notice = "El micrófono no pudo usar la GPU y sigue en CPU."
+            self._device = "cpu"
+            self._compute_type = "int8"
+            return WhisperModel(
+                self._model_name,
+                device="cpu",
+                compute_type="int8",
+                download_root=str(self._models_dir),
+            )
+
+    def _resolve_device(self) -> tuple[str, str]:
+        if self._requested_device != "cuda":
+            if self._requested_device != "cpu":
+                logger.warning("Dispositivo STT no válido %s; se usa CPU", self._requested_device)
+            return "cpu", self._compute_type or "int8"
+        register_cuda_dlls()
+        usage = read_vram_mb()
+        if usage is None:
+            logger.warning("Sin lectura de VRAM; el STT se queda en CPU")
+            self.notice = "No se pudo medir la VRAM. El micrófono sigue en CPU."
+            return "cpu", "int8"
+        used, _total = usage
+        predicted = used + _STT_VRAM_MB
+        if predicted > self._vram_budget_mb:
+            logger.warning(
+                "VRAM prevista %s MiB supera el presupuesto %s MiB; STT en CPU",
+                predicted,
+                self._vram_budget_mb,
+            )
+            self.notice = "La GPU no tiene margen para el micrófono. El STT sigue en CPU."
+            return "cpu", "int8"
+        logger.info("STT en GPU float16; VRAM usada=%s MiB prevista=%s MiB", used, predicted)
+        return "cuda", "float16"
 
     def _transcribe_sync(self, model, audio: np.ndarray) -> Transcription:  # noqa: ANN001
         prompt = self._initial_prompt.strip() or None

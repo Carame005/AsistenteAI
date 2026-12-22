@@ -65,6 +65,9 @@ class FakeVAD:
             return samples
         return None
 
+    def speech_started(self, samples: np.ndarray, sample_rate: int = 16000, **kwargs):
+        return self.speech and len(samples) > 0
+
 
 class FakeVoice:
     def __init__(self) -> None:
@@ -357,6 +360,88 @@ async def test_push_to_talk_empty_transcript_keeps_idle() -> None:
         assert stt.calls == 1
         assert messages == []
         assert state.state is AppState.IDLE
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_headphones_barge_in_cancels_voice_and_llm() -> None:
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    await state.set_state(AppState.SPEAKING)
+    opened: list[FakeStream] = []
+    listener = _listener(True, opened)
+    voice = FakeVoice()
+    cancelled = {"llm": False}
+
+    async def cancel_llm() -> None:
+        cancelled["llm"] = True
+
+    manager = SpeechInputManager(
+        bus,
+        state,
+        listener,
+        FakeVAD(speech=True, complete=False),  # type: ignore[arg-type]
+        FakeSTT("para"),
+        voice=voice,  # type: ignore[arg-type]
+        review_before_send=False,
+        interrupt_tts=True,
+        listen_mode="continuous",
+        headphones_mode=True,
+        barge_in_min_speech_ms=300,
+        cancel_response=cancel_llm,
+    )
+    detected = asyncio.Event()
+
+    async def on_speech(event: BaseEvent) -> None:
+        detected.set()
+
+    bus.subscribe(EventType.USER_SPEECH_DETECTED, on_speech)
+    try:
+        await manager.set_enabled(True)
+        for _ in range(30):
+            if listener.capturing:
+                break
+            await asyncio.sleep(0.05)
+        assert listener.capturing
+        listener._on_audio(np.ones((16000, 1), dtype=np.float32), 16000, None, None)
+        async with asyncio.timeout(2):
+            await detected.wait()
+        assert voice.cancelled
+        assert cancelled["llm"]
+        assert state.state is AppState.LISTENING
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_without_headphones_mic_stays_closed_while_speaking() -> None:
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    await state.set_state(AppState.SPEAKING)
+    opened: list[FakeStream] = []
+    listener = _listener(True, opened)
+    manager = SpeechInputManager(
+        bus,
+        state,
+        listener,
+        FakeVAD(speech=True),  # type: ignore[arg-type]
+        FakeSTT("hola"),
+        voice=None,
+        review_before_send=False,
+        interrupt_tts=True,
+        listen_mode="continuous",
+        headphones_mode=False,
+    )
+    try:
+        await manager.set_enabled(True)
+        await asyncio.sleep(0.5)
+        assert listener.capturing is False
+        assert state.state is AppState.SPEAKING
     finally:
         await manager.close()
         await bus.close()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections import deque
@@ -79,7 +80,11 @@ class BehaviorManager:
         self._event_times: dict[str, float] = {}
         self._approved_at: deque[float] = deque()
         self._last_user_activity = 0.0
+        self._last_interaction = 0.0
+        self._unanswered = 0
+        self._last_summary = ""
         self._spontaneous_active = False
+        self._idle_task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
         self._bus.subscribe(EventType.APPLICATION_CHANGED, self._on_application)
@@ -88,6 +93,8 @@ class BehaviorManager:
         self._bus.subscribe(EventType.USER_SPEECH_DETECTED, self._on_speech)
         self._bus.subscribe(EventType.USER_SPEECH_TRANSCRIBED, self._on_speech_text)
         self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_response)
+        self._last_interaction = self._clock()
+        self._idle_task = asyncio.create_task(self._idle_loop(), name="behavior-idle")
         logger.debug("BehaviorManager suscrito; iniciativa=%s", self.initiative_enabled)
 
     def close(self) -> None:
@@ -97,6 +104,10 @@ class BehaviorManager:
         self._bus.unsubscribe(EventType.USER_SPEECH_DETECTED, self._on_speech)
         self._bus.unsubscribe(EventType.USER_SPEECH_TRANSCRIBED, self._on_speech_text)
         self._bus.unsubscribe(EventType.AI_RESPONSE_COMPLETED, self._on_response)
+        task = self._idle_task
+        self._idle_task = None
+        if task is not None:
+            task.cancel()
         logger.debug("BehaviorManager cerrado")
 
     def set_initiative(self, enabled: bool) -> None:
@@ -104,7 +115,10 @@ class BehaviorManager:
         logger.info("Iniciativa enabled=%s", enabled)
 
     def note_user_activity(self) -> None:
-        self._last_user_activity = self._clock()
+        now = self._clock()
+        self._last_user_activity = now
+        self._last_interaction = now
+        self._unanswered = 0
 
     async def _on_application(self, event: BaseEvent) -> None:
         if isinstance(event, ApplicationChanged):
@@ -113,6 +127,7 @@ class BehaviorManager:
     async def _on_screen(self, event: BaseEvent) -> None:
         if not isinstance(event, ScreenAnalysisCompleted):
             return
+        self._last_summary = event.summary
         application = self._pending_application or event.application
         reacted_to_app = self._pending_application is not None
         self._pending_application = None
@@ -145,6 +160,42 @@ class BehaviorManager:
     async def _on_response(self, event: BaseEvent) -> None:
         if isinstance(event, AIResponseCompleted):
             self._spontaneous_active = False
+            self._last_interaction = self._clock()
+
+    async def _idle_loop(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(1)
+                await self.check_idle()
+        except asyncio.CancelledError:
+            logger.debug("Temporizador de silencio detenido")
+            raise
+
+    async def check_idle(self) -> None:
+        interval = self._settings.idle_initiative_seconds
+        if interval <= 0:
+            return
+        if self._clock() - self._last_interaction < interval:
+            return
+        self._last_interaction = self._clock()
+        if self._observation_enabled():
+            await self._consider(
+                InitiativeKind.COMMENT,
+                InitiativePriority.SPONTANEOUS,
+                "idle",
+                self._last_summary,
+                reason="silencio",
+                skip_global_cooldown=True,
+            )
+            return
+        await self._consider(
+            InitiativeKind.CONVERSATION,
+            InitiativePriority.UNPROMPTED,
+            "idle",
+            "",
+            reason="silencio",
+            skip_global_cooldown=True,
+        )
 
     async def _yield_to_user(self) -> None:
         if not self._spontaneous_active:
@@ -161,9 +212,11 @@ class BehaviorManager:
         priority: InitiativePriority,
         application: str,
         summary: str,
+        *,
+        reason: str = "cambio_de_pantalla",
+        skip_global_cooldown: bool = False,
     ) -> None:
         action_id = uuid4().hex
-        reason = "cambio_de_pantalla"
         await self._bus.publish(
             AutonomousActionRequested(
                 source="behavior_manager",
@@ -173,7 +226,7 @@ class BehaviorManager:
                 reason=reason,
             )
         )
-        rejection = self._rejection(kind, application)
+        rejection = self._rejection(kind, application, skip_global_cooldown=skip_global_cooldown)
         if rejection is not None:
             await self._bus.publish(
                 AutonomousActionRejected(
@@ -203,6 +256,8 @@ class BehaviorManager:
         self._event_times[f"{application}:{kind.value}"] = now
         self._approved_at.append(now)
         self._last_commented_summary = summary
+        self._last_interaction = now
+        self._unanswered += 1
         self._spontaneous_active = True
         await self._bus.publish(
             AutonomousActionApproved(
@@ -215,25 +270,39 @@ class BehaviorManager:
         )
         logger.info("Iniciativa aprobada kind=%s resumen=%s", kind, private(summary))
 
-    def _rejection(self, kind: InitiativeKind, application: str) -> str | None:
+    def _rejection(
+        self,
+        kind: InitiativeKind,
+        application: str,
+        *,
+        skip_global_cooldown: bool = False,
+    ) -> str | None:
         if not self.initiative_enabled:
             return "iniciativa_desactivada"
-        if not self._observation_enabled():
+        screen_action = kind in {InitiativeKind.REACTION, InitiativeKind.COMMENT}
+        if screen_action and not self._observation_enabled():
             return "observacion_apagada"
         if self._state.is_paused:
             return "en_pausa"
         if self._state.state is not AppState.IDLE:
             return "estado_no_idle"
+        if self._unanswered >= self._settings.max_unanswered_initiatives:
+            return "sin_respuesta"
         now = self._clock()
         grace = self._settings.user_activity_grace_seconds
         if self._last_user_activity and now - self._last_user_activity < grace:
             return "usuario_activo"
-        if self._last_global and now - self._last_global < self._settings.global_cooldown_seconds:
+        if (
+            not skip_global_cooldown
+            and self._last_global
+            and now - self._last_global < self._settings.global_cooldown_seconds
+        ):
             return "cooldown_global"
-        key = f"{application}:{kind.value}"
-        last_event = self._event_times.get(key)
-        if last_event is not None and now - last_event < self._settings.event_cooldown_seconds:
-            return "cooldown_evento"
+        if not skip_global_cooldown:
+            key = f"{application}:{kind.value}"
+            last_event = self._event_times.get(key)
+            if last_event is not None and now - last_event < self._settings.event_cooldown_seconds:
+                return "cooldown_evento"
         self._prune(now)
         if len(self._approved_at) >= self._settings.max_spontaneous_actions_per_hour:
             return "limite_horario"

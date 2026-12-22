@@ -39,6 +39,8 @@ class SpeechInputManager:
         listen_mode: str,
         silence_seconds: float = 1.5,
         min_speech_seconds: float = 0.5,
+        headphones_mode: bool = False,
+        barge_in_min_speech_ms: int = 300,
         on_review: ReviewCallback | None = None,
         cancel_response: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
@@ -53,10 +55,13 @@ class SpeechInputManager:
         self.listen_mode = listen_mode
         self.silence_seconds = silence_seconds
         self.min_speech_seconds = min_speech_seconds
+        self.headphones_mode = headphones_mode
+        self.barge_in_min_speech_ms = barge_in_min_speech_ms
         self._on_review = on_review
         self._cancel_response = cancel_response
         self._continuous_task: asyncio.Task[None] | None = None
         self._closed = False
+        self._barge_in = False
 
     @property
     def capturing(self) -> bool:
@@ -84,6 +89,11 @@ class SpeechInputManager:
     async def prepare_model(self) -> None:
         await self._stt.load()
 
+    @property
+    def stt_notice(self) -> str | None:
+        notice = getattr(self._stt, "notice", None)
+        return notice if isinstance(notice, str) else None
+
     async def press(self) -> None:
         if self.listen_mode != "push_to_talk":
             return
@@ -103,6 +113,10 @@ class SpeechInputManager:
             return
         audio = self._listener.stop()
         await self._handle_audio(audio)
+
+    def set_headphones_mode(self, enabled: bool) -> None:
+        self.headphones_mode = enabled
+        logger.info("Modo auriculares enabled=%s", enabled)
 
     async def set_listen_mode(self, mode: str) -> None:
         if mode not in {"push_to_talk", "continuous"}:
@@ -146,7 +160,8 @@ class SpeechInputManager:
     async def _continuous_loop(self) -> None:
         try:
             while not self._closed and self._listener.enabled:
-                if self._state.state in {AppState.SPEAKING, AppState.THINKING}:
+                busy = self._state.state in {AppState.SPEAKING, AppState.THINKING}
+                if busy and not self.headphones_mode:
                     if self._listener.capturing:
                         self._listener.stop()
                     await asyncio.sleep(0.2)
@@ -156,6 +171,15 @@ class SpeechInputManager:
                     continue
                 await asyncio.sleep(0.3)
                 audio = self._listener.snapshot()
+                if busy and self.headphones_mode and not self._barge_in:
+                    if self._vad.speech_started(
+                        audio,
+                        min_speech_ms=self.barge_in_min_speech_ms,
+                    ):
+                        await self._interrupt_for_speech()
+                    elif self._vad.trim(audio) is None and len(audio) > 16000:
+                        self._listener.keep_tail(6400)
+                    continue
                 spoken = self._vad.utterance_complete(
                     audio,
                     silence_ms=int(self.silence_seconds * 1000),
@@ -165,6 +189,7 @@ class SpeechInputManager:
                         self._listener.keep_tail(6400)
                     continue
                 self._listener.stop()
+                self._barge_in = False
                 if len(spoken) / 16000 < self.min_speech_seconds:
                     logger.debug("Voz demasiado corta; se descarta")
                     continue
@@ -172,6 +197,17 @@ class SpeechInputManager:
         except asyncio.CancelledError:
             logger.debug("Escucha continua detenida")
             raise
+
+    async def _interrupt_for_speech(self) -> None:
+        logger.info("Interrupción por voz")
+        if self._voice is not None:
+            await self._voice.cancel(reason="barge_in")
+        if self._cancel_response is not None:
+            await self._cancel_response()
+        await self._bus.publish(UserSpeechDetected(source="speech_input"))
+        if self._state.state in {AppState.IDLE, AppState.THINKING, AppState.SPEAKING}:
+            await self._state.set_state(AppState.LISTENING, reason="barge_in")
+        self._barge_in = True
 
     async def _handle_audio(
         self,

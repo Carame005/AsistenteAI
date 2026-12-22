@@ -14,6 +14,7 @@ from localcompanion.core.events import (
     BaseEvent,
     EventType,
     TTSCompleted,
+    TTSSentenceStarted,
 )
 from localcompanion.core.state_manager import AppState, StateManager
 from localcompanion.voice.engines.base_engine import TTSBackend
@@ -55,9 +56,12 @@ class FakePlayer:
         self.gate.set()
         self.started = asyncio.Event()
 
-    async def play(self, samples, sample_rate: int) -> None:
+    async def play(self, samples, sample_rate: int, on_level=None) -> None:
         self.played += 1
         self.started.set()
+        if on_level is not None:
+            on_level(0.2)
+            on_level(0.0)
         await self.gate.wait()
 
     def cancel(self) -> None:
@@ -105,6 +109,38 @@ async def test_speaks_by_sentence_and_returns_to_idle() -> None:
         assert engine.spoken == ["Hola.", "Adiós."]
         assert player.played == 2
         assert state.state is AppState.IDLE
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_sentence_keeps_emotion_from_delta() -> None:
+    engine = FakeTTS()
+    player = FakePlayer()
+    bus, _state, manager = await _ready(engine, player)
+    emotions: list[str] = []
+    done = asyncio.Event()
+
+    async def on_sentence(event: BaseEvent) -> None:
+        assert isinstance(event, TTSSentenceStarted)
+        emotions.append(event.emotion)
+        if len(emotions) == 2:
+            done.set()
+
+    bus.subscribe(EventType.TTS_SENTENCE_STARTED, on_sentence)
+    try:
+        await bus.publish(AIResponseStarted(source="test", request_id="r1"))
+        await bus.publish(
+            AIResponseDelta(source="test", request_id="r1", text="Hola. ", emotion="sad")
+        )
+        await bus.publish(
+            AIResponseDelta(source="test", request_id="r1", text="Vaya.", emotion="angry")
+        )
+        await bus.publish(AIResponseCompleted(source="test", request_id="r1", text="Hola. Vaya."))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert emotions == ["sad", "angry"]
+        assert engine.spoken == ["Hola.", "Vaya."]
     finally:
         await manager.close()
         await bus.close()

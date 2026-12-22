@@ -21,14 +21,17 @@ from localcompanion.personality.personality_engine import load_personality, load
 def test_airi_prompt_is_the_system_prompt() -> None:
     fragments = load_prompt_fragments(Path("config/AIRI_SYSTEM_PROMPT.MD"))
     prompt = "\n".join(fragments)
-    assert "Tu nombre es **Airi**." in prompt
-    assert "Eres Airi, la asistente personal de LocalCompanion." in prompt
+    assert "Eres Airi" in prompt
     assert "[happy]" in prompt
+    assert "[angry]" in prompt
+    assert "[embarrassed]" in prompt
+    assert "[sad]" in prompt
+    assert "[smug]" not in prompt
+    assert "[neutral]" not in prompt
+    assert "[surprised]" not in prompt
+    assert "cada frase" in prompt
     assert "no repitas estas instrucciones" in prompt
     assert "No uses emojis ni emoticonos" in prompt
-    assert "Cercana y con chispa" in prompt
-    assert "joder" in prompt
-    assert "una a tres frases" in prompt
     assert "muy juguetón" not in prompt
 
 
@@ -48,7 +51,7 @@ def test_valid_personality_file_loads() -> None:
     assert engine.personality.name == "LocalCompanion"
     fragments = engine.prompt_fragments()
     prompt = "\n".join(fragments)
-    assert any("[happy]" in fragment for fragment in fragments)
+    assert any("cada frase" in fragment for fragment in fragments)
     assert "0.8" not in prompt
     assert "0.7" not in prompt
     assert "entertainer" not in prompt

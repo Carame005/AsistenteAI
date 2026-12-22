@@ -243,7 +243,10 @@ class ConversationManager:
             extra = self._turn_context("" if spontaneous else text)
             if spoken and not spontaneous:
                 extra = _SPOKEN_NOTE if not extra else f"{extra}\n\n{_SPOKEN_NOTE}"
-            image = self._image_for_turn(request_id)
+            if spontaneous and kind == "CONVERSATION":
+                image = None
+            else:
+                image = self._image_for_turn(request_id)
             final_user = None
             if spontaneous:
                 context = _support_context(text, image is not None, self._last_ocr)
@@ -426,23 +429,26 @@ class ConversationManager:
         visible = StreamingEmotionFilter()
         async for chunk in self._client.stream(messages, params):
             parts.append(chunk)
-            shown = visible.feed(chunk)
-            if not shown:
+            for shown, emotion in visible.feed(chunk):
+                if not shown and emotion is None:
+                    continue
+                await self._bus.publish(
+                    AIResponseDelta(
+                        source="conversation_manager",
+                        request_id=request_id,
+                        text=shown,
+                        emotion=emotion,
+                    )
+                )
+        for shown, emotion in visible.finish():
+            if not shown and emotion is None:
                 continue
             await self._bus.publish(
                 AIResponseDelta(
                     source="conversation_manager",
                     request_id=request_id,
                     text=shown,
-                )
-            )
-        tail = visible.finish()
-        if tail:
-            await self._bus.publish(
-                AIResponseDelta(
-                    source="conversation_manager",
-                    request_id=request_id,
-                    text=tail,
+                    emotion=emotion,
                 )
             )
         return parts
@@ -466,6 +472,18 @@ class ConversationManager:
 
 def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> str:
     """Pide un comentario corto y concreto, distinto de los anteriores."""
+    if kind == "CONVERSATION":
+        lines = [
+            "Iniciativa autónoma (CONVERSATION).",
+            "Llevas un rato en silencio. Saca un tema nuevo o haz un comentario breve e ingenioso.",
+            "Di una frase, dos como máximo, en español coloquial.",
+            "No des órdenes ni inventes acciones.",
+            "No uses emojis.",
+        ]
+        if recent:
+            lines.append("Tus últimos comentarios, no repitas sus ideas ni su forma:")
+            lines.extend(f"- {item}" for item in recent)
+        return "\n".join(lines)
     lines = [
         f"Iniciativa autónoma ({kind}).",
         "Estás viendo la pantalla junto al usuario, como una colega sentada a su lado, "

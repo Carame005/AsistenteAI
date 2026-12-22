@@ -45,6 +45,9 @@ stt:
   max_record_seconds: 30
   review_before_send: true
   interrupt_tts: true
+  headphones_mode: false
+  barge_in_min_speech_ms: 300
+  vram_budget_mb: 10500
 
 perception:
   screen_observation_enabled: false
@@ -73,6 +76,8 @@ behavior:
   user_activity_grace_seconds: 20
   min_summary_change: 0.3
   periodic_comment_seconds: 60
+  idle_initiative_seconds: 25
+  max_unanswered_initiatives: 2
 
 avatar:
   enabled: true
@@ -83,3 +88,5 @@ avatar:
   emotion_decay_seconds: 30
   talking_hold_ms: 300
   topmost_refresh_seconds: 2.0
+  mouth_open_threshold: 0.02
+  mouth_close_ms: 80

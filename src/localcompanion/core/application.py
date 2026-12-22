@@ -120,6 +120,8 @@ class Application:
             stt_update["input_device"] = voice_state.input_device
         if voice_state.listen_mode in {"push_to_talk", "continuous"}:
             stt_update["listen_mode"] = voice_state.listen_mode
+        if voice_state.headphones_mode is not None:
+            stt_update["headphones_mode"] = voice_state.headphones_mode
         if stt_update:
             self.settings = self.settings.model_copy(
                 update={"stt": self.settings.stt.model_copy(update=stt_update)}
@@ -208,6 +210,8 @@ class Application:
                 speech_rate=self.settings.voice.speech_rate,
                 muted=voice_state.muted,
                 is_paused=self._is_paused,
+                mouth_open_threshold=self.settings.avatar.mouth_open_threshold,
+                mouth_close_ms=self.settings.avatar.mouth_close_ms,
             )
             self.voice.start()
         except Exception:
@@ -228,6 +232,7 @@ class Application:
                 language=self.settings.stt.language,
                 models_dir=self.settings.stt.models_dir,
                 initial_prompt=self.settings.stt.initial_prompt,
+                vram_budget_mb=self.settings.stt.vram_budget_mb,
             )
             self.speech = SpeechInputManager(
                 self.bus,
@@ -241,6 +246,8 @@ class Application:
                 listen_mode=self.settings.stt.listen_mode,
                 silence_seconds=self.settings.stt.silence_seconds,
                 min_speech_seconds=self.settings.stt.min_speech_seconds,
+                headphones_mode=self.settings.stt.headphones_mode,
+                barge_in_min_speech_ms=self.settings.stt.barge_in_min_speech_ms,
                 cancel_response=self.conversation.cancel,
             )
         except Exception:
