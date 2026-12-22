@@ -346,7 +346,10 @@ class ChatWindow(QMainWindow):
         self.state_label.setText(f"Estado: {state}")
 
     def _show_llm(self, available: bool, detail: str) -> None:
-        label = "conectado" if available else "desconectado"
+        if not available and detail == "cargando":
+            label = "cargando"
+        else:
+            label = "conectado" if available else "desconectado"
         self.llm_label.setText(f"LLM: {label}")
         logger.debug("UI: estado LLM %s (%s)", label, detail)
 

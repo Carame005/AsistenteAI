@@ -98,6 +98,20 @@ class BehaviorManager:
         logger.debug("BehaviorManager suscrito; iniciativa=%s", self.initiative_enabled)
 
     def close(self) -> None:
+        self._stop_idle()
+        logger.debug("BehaviorManager cerrado")
+
+    async def aclose(self) -> None:
+        """Cierra la iniciativa y espera a que el temporizador de silencio termine."""
+        task = self._stop_idle()
+        if task is not None:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        logger.debug("BehaviorManager cerrado")
+
+    def _stop_idle(self) -> asyncio.Task[None] | None:
         self._bus.unsubscribe(EventType.APPLICATION_CHANGED, self._on_application)
         self._bus.unsubscribe(EventType.SCREEN_ANALYSIS_COMPLETED, self._on_screen)
         self._bus.unsubscribe(EventType.USER_MESSAGE, self._on_user)
@@ -108,7 +122,7 @@ class BehaviorManager:
         self._idle_task = None
         if task is not None:
             task.cancel()
-        logger.debug("BehaviorManager cerrado")
+        return task
 
     def set_initiative(self, enabled: bool) -> None:
         self.initiative_enabled = enabled

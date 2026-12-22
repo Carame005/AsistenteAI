@@ -79,6 +79,7 @@ Memoria muestra los recuerdos. Puedes añadirlos, corregirlos, borrarlos o desac
 ## Problemas
 
 - LLM desconectado: arranca el servidor de `server/README.md` y comprueba el puerto 8090. No uses el puerto de AIChat.
+- LLM cargando: al abrir la aplicación, la etiqueta puede decir «cargando» mientras el modelo termina de arrancar. El primer mensaje espera hasta dos minutos. Si cancelas, el mensaje queda para reintentar. Un 503 durante la carga no apaga la visión.
 - Respuestas vacías o Airi callada: reinicia el servidor del modelo para que arranque con `--reasoning off`. Si `config/settings.yaml` conserva esperas antiguas, los valores nuevos de la sección Pantalla e Iniciativa no se aplican solos.
 - Sin voz: instala una voz y quita Silencio. El chat de texto sigue disponible.
 - Sin micrófono: revisa el dispositivo de entrada y que Windows permita el micrófono. La primera vez, espera a que el log muestre `STT listo` antes de hablar.

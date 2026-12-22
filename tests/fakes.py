@@ -10,6 +10,7 @@ from localcompanion.ai.llm_client import (
     GenerationParams,
     LLMClient,
     LLMHealth,
+    LLMResponseError,
     LLMResult,
     LLMUnavailable,
 )
@@ -34,8 +35,14 @@ class FakeLLMClient(LLMClient):
         self.last_messages: list[ChatMessage] = []
         self.seen_images: list[tuple[bytes, ...]] = []
         self.fail_with_image = False
+        self.health_results: list[LLMHealth] = []
+        self.stream_errors: list[Exception] = []
 
     async def health_check(self) -> LLMHealth:
+        if self.health_results:
+            health = self.health_results.pop(0)
+            self.available = health.available
+            return health
         if self.available:
             return LLMHealth(True, "ok")
         return LLMHealth(False, "desconectado")
@@ -53,10 +60,14 @@ class FakeLLMClient(LLMClient):
         images = tuple(image for item in messages for image in item.images)
         self.seen_images.append(images)
         self.started.set()
+        if self.stream_errors:
+            raise self.stream_errors.pop(0)
         if self.fail_with_image and images:
-            from localcompanion.ai.llm_client import LLMResponseError
-
-            raise LLMResponseError("El servidor LLM respondió HTTP 400")
+            raise LLMResponseError(
+                "El servidor LLM respondió HTTP 400",
+                status_code=400,
+                detail="image input is not supported by this model",
+            )
         if self.error is not None:
             raise self.error
         if self.hang:

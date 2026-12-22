@@ -8,6 +8,8 @@ from pathlib import Path
 from localcompanion.core.application import Application
 from localcompanion.core.state_manager import AppState
 
+_MAIN_PATH = Path(__file__).resolve().parents[2] / "main.py"
+
 
 def _write_config(tmp_path: Path) -> Path:
     config = tmp_path / "settings.yaml"
@@ -49,22 +51,93 @@ async def test_start_pause_resume_and_shutdown(tmp_path: Path) -> None:
     assert app.state.state is AppState.SHUTTING_DOWN
     assert bus is not None and bus.closed
 
-    leftovers = [
-        task
-        for task in asyncio.all_tasks()
-        if task.get_name()
-        in {
-            "event-bus",
-            "conversation",
-            "emotion-decay",
-            "emotion-talking",
-            "voice-manager",
-            "speech-continuous",
-        }
-        or task.get_name().startswith("job:")
-    ]
+    leftovers = _leftovers()
     assert leftovers == []
 
     log_text = (tmp_path / "app.log").read_text(encoding="utf-8")
     assert "Aplicación en estado IDLE" in log_text
     assert "Aplicación apagada" in log_text
+
+
+def _leftovers() -> list[asyncio.Task[object]]:
+    names = {
+        "event-bus",
+        "conversation",
+        "emotion-decay",
+        "emotion-talking",
+        "voice-synth",
+        "voice-play",
+        "voice-mouth",
+        "speech-continuous",
+        "behavior-idle",
+    }
+    return [
+        task
+        for task in asyncio.all_tasks()
+        if not task.done()
+        and (task.get_name() in names or task.get_name().startswith("job:"))
+    ]
+
+
+async def test_shutdown_finishes_with_a_hung_turn(tmp_path: Path) -> None:
+    from fakes import FakeLLMClient
+    from localcompanion.core.events import UserMessage
+
+    client = FakeLLMClient(hang=True)
+    app = Application(_write_config(tmp_path), llm_client=client)
+    await app.start()
+    assert app.bus is not None
+    await app.bus.publish(UserMessage(source="test", text="hola"))
+    await client.started.wait()
+    await app.shutdown()
+    assert _leftovers() == []
+    assert "Aplicación apagada" in (tmp_path / "app.log").read_text(encoding="utf-8")
+
+
+async def test_double_stop_and_shutdown_finish_once(tmp_path: Path) -> None:
+    app = Application(_write_config(tmp_path))
+    await app.start()
+    app.request_stop()
+    app.request_stop()
+    await asyncio.gather(app.shutdown(), app.shutdown())
+    assert _leftovers() == []
+    log_text = (tmp_path / "app.log").read_text(encoding="utf-8")
+    assert log_text.count("Aplicación apagada") == 1
+    assert log_text.count("Parada solicitada") == 1
+
+
+async def test_close_session_finishes_after_last_window_closes(qtbot, tmp_path: Path) -> None:
+    import importlib.util
+
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    spec = importlib.util.spec_from_file_location(
+        "localcompanion_main",
+        _MAIN_PATH,
+    )
+    assert spec is not None and spec.loader is not None
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+
+    qt_app = QApplication.instance()
+    assert isinstance(qt_app, QApplication)
+    qt_app.setQuitOnLastWindowClosed(False)
+    app = Application(_write_config(tmp_path))
+    await app.start()
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.show()
+    tasks = entry._UiTasks()
+
+    async def close_then_stop() -> None:
+        await asyncio.sleep(0.05)
+        window.close()
+        await asyncio.sleep(0.05)
+        assert asyncio.get_running_loop().is_running()
+        app.request_stop()
+
+    closer = asyncio.create_task(close_then_stop())
+    await entry.close_session(app, window, None, tasks)
+    await closer
+    assert _leftovers() == []
+    assert "Aplicación apagada" in (tmp_path / "app.log").read_text(encoding="utf-8")

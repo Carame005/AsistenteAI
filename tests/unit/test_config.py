@@ -86,3 +86,8 @@ def test_project_settings_file_loads() -> None:
     assert settings.behavior.user_activity_grace_seconds == 20
     assert settings.behavior.min_summary_change == 0.3
     assert settings.behavior.periodic_comment_seconds == 60
+    assert settings.llm.startup_wait_seconds == 120
+    assert settings.llm.retry_interval_seconds == 1
+    assert settings.perception.vision_retry_seconds == 300
+    assert settings.logging.trace_third_party is False
+    assert settings.logging.event_trace is False

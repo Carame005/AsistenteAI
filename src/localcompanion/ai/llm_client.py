@@ -41,12 +41,27 @@ class LLMUnavailable(LLMError):
     """El servidor no responde o rechaza la conexión."""
 
 
+class LLMLoading(LLMUnavailable):
+    """El servidor responde, pero el modelo todavía se está cargando."""
+
+
 class LLMTimeout(LLMError):
     """La petición superó el tiempo de espera."""
 
 
 class LLMResponseError(LLMError):
     """La respuesta HTTP o el cuerpo no son utilizables."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        detail: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
 
 
 class LLMClient(ABC):

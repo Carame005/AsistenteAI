@@ -17,6 +17,7 @@ from localcompanion.ai.llm_client import (
     GenerationParams,
     LLMClient,
     LLMHealth,
+    LLMLoading,
     LLMResponseError,
     LLMResult,
     LLMTimeout,
@@ -67,6 +68,9 @@ class LlamaCppClient(LLMClient):
         except httpx.HTTPError as exc:
             logger.debug("Health check: no disponible (%s)", exc)
             return LLMHealth(False, "desconectado")
+        if response.status_code == 503:
+            logger.debug("Health check: el modelo se está cargando")
+            return LLMHealth(False, "cargando")
         if response.status_code >= 400:
             logger.debug("Health check: HTTP %s", response.status_code)
             return LLMHealth(False, f"HTTP {response.status_code}")
@@ -91,8 +95,7 @@ class LlamaCppClient(LLMClient):
         except httpx.HTTPError as exc:
             raise LLMUnavailable("No se pudo conectar con el servidor LLM") from exc
         if response.status_code >= 400:
-            _log_error_body(response.status_code, response.text)
-            raise LLMResponseError(f"El servidor LLM respondió HTTP {response.status_code}")
+            raise _http_error(response.status_code, response.text)
         try:
             body = response.json()
             text = body["choices"][0]["message"]["content"] or ""
@@ -131,8 +134,10 @@ class LlamaCppClient(LLMClient):
             ) as response:
                 if response.status_code >= 400:
                     body = await response.aread()
-                    _log_error_body(response.status_code, body.decode("utf-8", errors="replace"))
-                    raise LLMResponseError(f"El servidor LLM respondió HTTP {response.status_code}")
+                    raise _http_error(
+                        response.status_code,
+                        body.decode("utf-8", errors="replace"),
+                    )
                 async for line in response.aiter_lines():
                     piece, finish, has_reasoning = _parse_sse_line(line)
                     if finish:
@@ -151,7 +156,7 @@ class LlamaCppClient(LLMClient):
                         private(piece),
                     )
                     yield piece
-        except LLMResponseError:
+        except (LLMResponseError, LLMLoading):
             raise
         except httpx.TimeoutException as exc:
             raise LLMTimeout("El stream del LLM superó el tiempo de espera") from exc
@@ -190,9 +195,21 @@ class LlamaCppClient(LLMClient):
         }
 
 
-def _log_error_body(status: int, body: str) -> None:
+def _log_error_body(status: int, body: str) -> str:
     excerpt = " ".join(body.split())[:200]
     logger.warning("Cuerpo de error del LLM HTTP %s: %s", status, excerpt or "(vacío)")
+    return excerpt
+
+
+def _http_error(status: int, body: str) -> LLMLoading | LLMResponseError:
+    excerpt = _log_error_body(status, body)
+    if status == 503:
+        return LLMLoading("El modelo LLM aún se está cargando")
+    return LLMResponseError(
+        f"El servidor LLM respondió HTTP {status}",
+        status_code=status,
+        detail=excerpt,
+    )
 
 
 def _message_payload(item: ChatMessage) -> dict[str, object]:

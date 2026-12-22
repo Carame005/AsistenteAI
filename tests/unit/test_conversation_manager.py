@@ -11,6 +11,7 @@ from localcompanion.ai.conversation_manager import (
     _spontaneous_instruction,
     _support_context,
 )
+from localcompanion.ai.llm_client import LLMHealth, LLMLoading, LLMResponseError
 from localcompanion.core.config import LLMSettings
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
@@ -32,7 +33,7 @@ async def _ready(client: FakeLLMClient, screen_image=None):
         bus,
         state,
         client,
-        LLMSettings(),
+        LLMSettings(startup_wait_seconds=0.4, retry_interval_seconds=0.05),
         recent_message_limit=20,
         screen_image=screen_image,
     )
@@ -97,7 +98,7 @@ async def test_failure_keeps_user_message_and_retry_succeeds() -> None:
             await done.wait()
         assert manager.pending_text is None
         assert manager.context.messages[-1].content == "recuperado"
-        assert client.calls == 2
+        assert client.calls >= 2
     finally:
         await manager.close()
         await bus.close()
@@ -307,6 +308,145 @@ async def test_image_failure_retries_without_vision() -> None:
         assert client.calls == 2
         assert client.seen_images == [(b"jpeg",), ()]
         assert manager.context.messages[-1].content == "Sin imagen"
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_loading_with_image_keeps_vision() -> None:
+    client = FakeLLMClient(["[happy] Te veo"])
+    client.stream_errors = [LLMLoading("El modelo LLM aún se está cargando")]
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    done = asyncio.Event()
+    errors: list[ErrorOccurred] = []
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    async def on_error(event: BaseEvent) -> None:
+        assert isinstance(event, ErrorOccurred)
+        errors.append(event)
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    bus.subscribe(EventType.ERROR_OCCURRED, on_error)
+    try:
+        assert manager.request_spontaneous("COMMENT", "pantalla")
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert errors == []
+        assert client.seen_images == [(b"jpeg",), (b"jpeg",)]
+        done.clear()
+        assert manager.request_spontaneous("COMMENT", "pantalla")
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert client.seen_images[-1] == (b"jpeg",)
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_other_response_error_does_not_pause_vision() -> None:
+    client = FakeLLMClient(["[happy] Luego"])
+    client.stream_errors = [
+        LLMResponseError(
+            "El servidor LLM respondió HTTP 400",
+            status_code=400,
+            detail="roles must alternate",
+        )
+    ]
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    failed = asyncio.Event()
+
+    async def on_error(event: BaseEvent) -> None:
+        failed.set()
+
+    bus.subscribe(EventType.ERROR_OCCURRED, on_error)
+    try:
+        assert manager.request_spontaneous("COMMENT", "pantalla")
+        async with asyncio.timeout(1):
+            await failed.wait()
+        assert client.seen_images == [(b"jpeg",)]
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_turn_waits_while_model_is_loading() -> None:
+    client = FakeLLMClient(["[happy] Ya"])
+    client.health_results = [LLMHealth(False, "cargando"), LLMHealth(True, "ok")]
+    bus, _state, manager = await _ready(client)
+    done = asyncio.Event()
+    errors: list[ErrorOccurred] = []
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    async def on_error(event: BaseEvent) -> None:
+        assert isinstance(event, ErrorOccurred)
+        errors.append(event)
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    bus.subscribe(EventType.ERROR_OCCURRED, on_error)
+    try:
+        await bus.publish(UserMessage(source="test", text="hola"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert errors == []
+        assert manager.context.messages[-1].content == "Ya"
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_cancel_during_llm_wait_publishes_cancelled() -> None:
+    client = FakeLLMClient(available=False)
+    bus, _state, manager = await _ready(client)
+    cancelled = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        assert isinstance(event, AIResponseCompleted)
+        if event.cancelled:
+            cancelled.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="test", text="hola"))
+        await asyncio.sleep(0.05)
+        await manager.cancel()
+        async with asyncio.timeout(1):
+            await cancelled.wait()
+        assert manager.pending_text == "hola"
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_llm_wait_deadline_keeps_pending_message() -> None:
+    client = FakeLLMClient(available=False)
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    manager = ConversationManager(
+        bus,
+        state,
+        client,
+        LLMSettings(startup_wait_seconds=0.15, retry_interval_seconds=0.05),
+        recent_message_limit=20,
+    )
+    manager.start()
+    failed = asyncio.Event()
+
+    async def on_error(event: BaseEvent) -> None:
+        failed.set()
+
+    bus.subscribe(EventType.ERROR_OCCURRED, on_error)
+    try:
+        await bus.publish(UserMessage(source="test", text="hola"))
+        async with asyncio.timeout(1):
+            await failed.wait()
+        assert manager.pending_text == "hola"
+        assert client.calls == 0
     finally:
         await manager.close()
         await bus.close()

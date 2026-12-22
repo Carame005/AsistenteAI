@@ -7,9 +7,10 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Callable, Coroutine
 
 import qasync
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from localcompanion.avatar.avatar_window import AvatarWindow
 from localcompanion.avatar.expression_manager import ExpressionManager
@@ -29,6 +30,58 @@ from localcompanion.ui.qt_bridge import QtBridge
 from localcompanion.ui.voice_settings import VoiceSettingsDialog
 from localcompanion.voice.voice_state import load_voice_state, save_voice_state
 
+logger = logging.getLogger(__name__)
+
+
+class _UiTasks:
+    """Lanza corrutinas fuera del callback de Qt y conserva la referencia."""
+
+    def __init__(self) -> None:
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def spawn(self, factory: Callable[[], Coroutine[object, object, None]], name: str) -> None:
+        loop = asyncio.get_running_loop()
+        loop.call_soon(self._start, factory, name)
+
+    def _start(self, factory: Callable[[], Coroutine[object, object, None]], name: str) -> None:
+        task = asyncio.create_task(factory(), name=name)
+        self._tasks.add(task)
+        task.add_done_callback(self._finished)
+
+    def _finished(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error("La tarea %s falló", task.get_name(), exc_info=exc)
+
+    async def aclose(self) -> None:
+        await asyncio.sleep(0)
+        pending = [task for task in self._tasks if not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._tasks.clear()
+
+
+async def close_session(
+    companion: Application,
+    window: QWidget,
+    avatar: QWidget | None,
+    tasks: _UiTasks,
+) -> None:
+    """Apaga asyncio y después cierra las ventanas, sin dejar que Qt pare el bucle."""
+    try:
+        await companion.wait_until_stopped()
+    finally:
+        await companion.shutdown()
+        await tasks.aclose()
+        window.close()
+        if avatar is not None:
+            avatar.close()
+
 
 async def _run(qt_app: QApplication) -> None:
     companion = Application()
@@ -36,15 +89,16 @@ async def _run(qt_app: QApplication) -> None:
     if companion.bus is None or companion.conversation is None:
         raise RuntimeError("La aplicación no arrancó la conversación")
 
+    tasks = _UiTasks()
     bridge = QtBridge(companion.bus)
     bridge.attach()
     conversation = companion.conversation
 
     def cancel() -> None:
-        asyncio.create_task(conversation.cancel(), name="ui-cancel")
+        tasks.spawn(conversation.cancel, "ui-cancel")
 
     def retry() -> None:
-        asyncio.create_task(conversation.retry(), name="ui-retry")
+        tasks.spawn(conversation.retry, "ui-retry")
 
     avatar: AvatarWindow | None = None
     settings = companion.settings
@@ -68,7 +122,7 @@ async def _run(qt_app: QApplication) -> None:
             return
         companion.voice.muted = muted
         if muted:
-            asyncio.create_task(companion.voice.cancel(reason="mute"), name="voice-mute")
+            tasks.spawn(lambda: companion.voice.cancel(reason="mute"), "voice-mute")
         current = load_voice_state()
         update: dict[str, object] = {"muted": muted}
         if companion.settings is not None and "input_device" not in current.model_fields_set:
@@ -79,11 +133,11 @@ async def _run(qt_app: QApplication) -> None:
 
     def talk_press() -> None:
         if companion.speech is not None:
-            asyncio.create_task(companion.speech.press(), name="speech-press")
+            tasks.spawn(companion.speech.press, "speech-press")
 
     def talk_release() -> None:
         if companion.speech is not None:
-            asyncio.create_task(companion.speech.release(), name="speech-release")
+            tasks.spawn(companion.speech.release, "speech-release")
 
     def mic_toggle(enabled: bool) -> None:
         nonlocal model_notice_shown
@@ -91,10 +145,8 @@ async def _run(qt_app: QApplication) -> None:
             return
         if enabled and not model_notice_shown:
             model_notice_shown = True
-            QMessageBox.information(
-                window,
-                "Micrófono",
-                "La primera vez se descargará el modelo de transcripción a models/stt.",
+            window.history.append(
+                "La primera vez se descargará el modelo de transcripción a models/stt."
             )
 
         async def apply() -> None:
@@ -102,7 +154,7 @@ async def _run(qt_app: QApplication) -> None:
                 try:
                     await companion.speech.prepare_model()
                 except Exception:
-                    logging.getLogger(__name__).exception("No se pudo preparar el modelo STT")
+                    logger.exception("No se pudo preparar el modelo STT")
                     window.mic_box.setChecked(False)
                     return
                 notice = companion.speech.stt_notice
@@ -110,7 +162,7 @@ async def _run(qt_app: QApplication) -> None:
                     window.history.append(notice)
             await companion.speech.set_enabled(enabled)
 
-        asyncio.create_task(apply(), name="speech-mic")
+        tasks.spawn(apply, "speech-mic")
 
     def listen_mode(continuous: bool) -> None:
         if companion.speech is None:
@@ -122,7 +174,7 @@ async def _run(qt_app: QApplication) -> None:
         async def apply() -> None:
             await companion.speech.set_listen_mode(mode)
 
-        asyncio.create_task(apply(), name="speech-listen-mode")
+        tasks.spawn(apply, "speech-listen-mode")
 
     def headphones_mode(enabled: bool) -> None:
         if companion.speech is None:
@@ -220,18 +272,13 @@ async def _run(qt_app: QApplication) -> None:
     for notice in companion.startup_notices:
         window.history.append(notice)
     qt_app.aboutToQuit.connect(companion.request_stop)
-    try:
-        await companion.wait_until_stopped()
-    finally:
-        window.close()
-        if avatar is not None:
-            avatar.close()
-        await companion.shutdown()
+    await close_session(companion, window, avatar, tasks)
 
 
 def main() -> None:
     prepare_runtime()
     qt_app = QApplication(sys.argv)
+    qt_app.setQuitOnLastWindowClosed(False)
     loop = qasync.QEventLoop(qt_app)
     asyncio.set_event_loop(loop)
     try:
@@ -239,6 +286,7 @@ def main() -> None:
             loop.run_until_complete(_run(qt_app))
     except KeyboardInterrupt:
         logging.getLogger(__name__).info("Interrupción de teclado; cierre solicitado")
+    qt_app.quit()
 
 
 if __name__ == "__main__":

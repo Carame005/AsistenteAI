@@ -11,6 +11,7 @@ from localcompanion.ai.llamacpp_client import LlamaCppClient
 from localcompanion.ai.llm_client import (
     ChatMessage,
     GenerationParams,
+    LLMLoading,
     LLMResponseError,
     LLMTimeout,
     LLMUnavailable,
@@ -147,6 +148,49 @@ async def test_http_400_logs_error_excerpt(caplog: pytest.LogCaptureFixture) -> 
         await client.aclose()
     assert "roles must alternate" in caplog.text
     assert "HTTP 400" in caplog.text
+
+
+async def test_http_503_is_loading() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, content=b'{"error":"Loading model"}')
+
+    client = LlamaCppClient(_settings(), transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(LLMLoading):
+            async for _chunk in client.stream(_messages(), _params()):
+                pass
+    finally:
+        await client.aclose()
+
+
+async def test_http_400_keeps_status_and_detail() -> None:
+    body = '{"error":{"message":"image input is not supported"}}'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, content=body.encode())
+
+    client = LlamaCppClient(_settings(), transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(LLMResponseError) as caught:
+            async for _chunk in client.stream(_messages(), _params()):
+                pass
+    finally:
+        await client.aclose()
+    assert caught.value.status_code == 400
+    assert "image input" in caught.value.detail
+
+
+async def test_health_503_reports_loading() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, content=b"Loading model")
+
+    client = LlamaCppClient(_settings(), transport=httpx.MockTransport(handler))
+    try:
+        health = await client.health_check()
+    finally:
+        await client.aclose()
+    assert health.available is False
+    assert health.detail == "cargando"
 
 
 async def test_connection_error_is_unavailable() -> None:

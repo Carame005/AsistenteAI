@@ -8,6 +8,8 @@ logging:
   max_bytes: 5242880
   backup_count: 5
   log_private_content: false
+  trace_third_party: false
+  event_trace: false
 
 llm:
   provider: llamacpp
@@ -19,6 +21,8 @@ llm:
   max_tokens: 512
   temperature: 0.8
   health_check_interval_seconds: 15
+  startup_wait_seconds: 120
+  retry_interval_seconds: 1
 
 voice:
   enabled: true
@@ -62,6 +66,7 @@ perception:
   vision_max_side: 1024
   vision_max_age_seconds: 30
   force_analysis_seconds: 60
+  vision_retry_seconds: 300
 
 memory:
   enabled: true

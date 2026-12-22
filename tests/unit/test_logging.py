@@ -53,3 +53,22 @@ def test_uncaught_exception_is_logged(log_settings: LoggingSettings) -> None:
         shutdown_logging()
     assert "Excepción no controlada" in text
     assert "fallo no controlado" in text
+
+
+def test_third_party_and_event_trace_levels(log_settings: LoggingSettings) -> None:
+    setup_logging(log_settings)
+    try:
+        assert logging.getLogger("qasync").level == logging.WARNING
+        assert logging.getLogger("httpcore").level == logging.WARNING
+        assert logging.getLogger("httpcore2").level == logging.WARNING
+        assert logging.getLogger("httpx").level == logging.WARNING
+        assert logging.getLogger("localcompanion.core.event_bus.trace").level == logging.INFO
+    finally:
+        shutdown_logging()
+
+    setup_logging(log_settings.model_copy(update={"trace_third_party": True, "event_trace": True}))
+    try:
+        assert logging.getLogger("qasync").level == logging.DEBUG
+        assert logging.getLogger("localcompanion.core.event_bus.trace").level == logging.DEBUG
+    finally:
+        shutdown_logging()

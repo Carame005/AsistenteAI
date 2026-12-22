@@ -11,6 +11,8 @@ from collections.abc import Awaitable, Callable
 from localcompanion.core.events import BaseEvent, ErrorOccurred, EventType
 
 logger = logging.getLogger(__name__)
+trace = logging.getLogger(f"{__name__}.trace")
+SLOW_HANDLER_MS = 250
 
 EventHandler = Callable[[BaseEvent], Awaitable[None]]
 
@@ -72,7 +74,7 @@ class EventBus:
                 event.event_id,
             )
             return
-        logger.debug(
+        trace.debug(
             "Publicando evento type=%s id=%s source=%s cola=%s/%s",
             event.type,
             event.event_id,
@@ -130,7 +132,7 @@ class EventBus:
 
     async def _dispatch(self, event: BaseEvent) -> None:
         handlers = list(self._handlers.get(event.type, ()))
-        logger.debug(
+        trace.debug(
             "Despachando type=%s id=%s handlers=%s",
             event.type,
             event.event_id,
@@ -139,7 +141,7 @@ class EventBus:
         for handler in handlers:
             started = time.perf_counter()
             name = _handler_name(handler)
-            logger.debug(
+            trace.debug(
                 "Invocando handler %s para type=%s id=%s",
                 name,
                 event.type,
@@ -167,13 +169,21 @@ class EventBus:
                     )
             else:
                 elapsed_ms = (time.perf_counter() - started) * 1000
-                logger.debug(
+                trace.debug(
                     "Handler %s terminó type=%s id=%s en %.2f ms",
                     name,
                     event.type,
                     event.event_id,
                     elapsed_ms,
                 )
+                if elapsed_ms > SLOW_HANDLER_MS:
+                    logger.info(
+                        "Handler lento %s type=%s id=%s en %.0f ms",
+                        name,
+                        event.type,
+                        event.event_id,
+                        elapsed_ms,
+                    )
 
 
 def _handler_name(handler: EventHandler) -> str:

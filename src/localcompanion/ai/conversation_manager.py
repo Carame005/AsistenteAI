@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from uuid import uuid4
@@ -16,6 +17,7 @@ from localcompanion.ai.llm_client import (
     LLMClient,
     LLMError,
     LLMResponseError,
+    LLMUnavailable,
 )
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.ai.response_parser import ResponseParser, StreamingEmotionFilter
@@ -45,6 +47,8 @@ _SPOKEN_NOTE = (
 )
 _RECENT_SPONTANEOUS = 5
 _OCR_MARK = " | Texto: "
+_IMAGE_STATUSES = {400, 415, 422, 500}
+_IMAGE_MARKERS = ("image", "vision", "multimodal", "mmproj", "image_url")
 
 
 class ConversationManager:
@@ -62,6 +66,7 @@ class ConversationManager:
         parser: ResponseParser | None = None,
         memory: object | None = None,
         screen_image: Callable[[], bytes | None] | None = None,
+        vision_retry_seconds: float = 300,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -73,11 +78,14 @@ class ConversationManager:
         self._task: asyncio.Task[None] | None = None
         self._pending_text: str | None = None
         self._llm_available: bool | None = None
+        self._llm_detail = ""
         self._closed = False
         self._memory = memory
         self._spontaneous = False
         self._screen_image = screen_image
         self._vision_available = True
+        self._vision_retry_seconds = vision_retry_seconds
+        self._vision_paused_until = 0.0
         self._recent_spontaneous: deque[str] = deque(maxlen=_RECENT_SPONTANEOUS)
         self._last_spontaneous_text = ""
         self._pending_spoken = False
@@ -141,10 +149,15 @@ class ConversationManager:
 
     async def check_health(self) -> None:
         health = await self._client.health_check()
-        if self._llm_available is health.available:
+        was_available = self._llm_available
+        changed = was_available is not health.available or self._llm_detail != health.detail
+        self._llm_available = health.available
+        self._llm_detail = health.detail
+        if health.available and was_available is False:
+            self._resume_vision("el LLM volvió a estar disponible")
+        if not changed:
             logger.debug("Estado del LLM sin cambios: available=%s", health.available)
             return
-        self._llm_available = health.available
         logger.info("LLM available=%s detail=%s", health.available, health.detail)
         await self._bus.publish(
             LLMStatusChanged(
@@ -340,6 +353,7 @@ class ConversationManager:
                 await self._state.set_state(AppState.IDLE, reason="turn_finished")
 
     def _image_for_turn(self, request_id: str) -> bytes | None:
+        self._expire_vision_pause()
         if not self._vision_available or self._screen_image is None:
             logger.debug("Turno request_id=%s imagen=no motivo=sin_vision", request_id)
             return None
@@ -384,6 +398,18 @@ class ConversationManager:
             reason = getattr(owner, "last_skip_reason", reason)
         return age if isinstance(age, int) else None, reason if isinstance(reason, str) else None
 
+    async def _wait_until_ready(self, deadline: float) -> None:
+        """Espera a que el LLM responda, sin pasar del plazo del turno."""
+        while True:
+            await self.check_health()
+            if self._llm_available:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise LLMUnavailable("El LLM no estuvo disponible a tiempo")
+            logger.info("Esperando al LLM (%s)", self._llm_detail or "sin respuesta")
+            await asyncio.sleep(min(self._settings.retry_interval_seconds, remaining))
+
     async def _stream_reply(
         self,
         request_id: str,
@@ -393,6 +419,43 @@ class ConversationManager:
         *,
         images: tuple[bytes, ...],
     ) -> list[str]:
+        deadline = time.monotonic() + self._settings.startup_wait_seconds
+        await self._wait_until_ready(deadline)
+        while True:
+            self._expire_vision_pause()
+            if images and not self._vision_available:
+                images = ()
+                extra = _without_image_note(extra, self._image_note)
+            progress = _StreamProgress()
+            try:
+                return await self._stream_once(
+                    request_id,
+                    extra,
+                    final_user,
+                    params,
+                    images=images,
+                    progress=progress,
+                )
+            except LLMUnavailable:
+                if progress.chunks or time.monotonic() >= deadline:
+                    raise
+                logger.info("El LLM no está listo; se reintenta el turno")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                await asyncio.sleep(min(self._settings.retry_interval_seconds, remaining))
+                await self._wait_until_ready(deadline)
+
+    async def _stream_once(
+        self,
+        request_id: str,
+        extra: str | None,
+        final_user: str | None,
+        params: GenerationParams,
+        *,
+        images: tuple[bytes, ...],
+        progress: _StreamProgress,
+    ) -> list[str]:
         messages = self._context.build(
             self._prompts.system_prompt(),
             extra,
@@ -400,34 +463,50 @@ class ConversationManager:
             images=images,
         )
         try:
-            return await self._consume_stream(request_id, messages, params)
-        except LLMResponseError:
-            if not images:
+            return await self._consume_stream(request_id, messages, params, progress)
+        except LLMResponseError as exc:
+            if not images or not _is_image_rejection(exc):
                 raise
-            logger.warning("El servidor rechazó la imagen; se reintenta sin visión en esta sesión")
-            self._vision_available = False
-            plain_extra = extra
-            note = self._image_note
-            if plain_extra == note:
-                plain_extra = None
-            elif plain_extra and plain_extra.endswith(f"\n\n{note}"):
-                plain_extra = plain_extra[: -len(f"\n\n{note}")]
+            logger.warning(
+                "El servidor rechazó la imagen; la visión queda en pausa %.0f s",
+                self._vision_retry_seconds,
+            )
+            self._pause_vision()
             messages = self._context.build(
                 self._prompts.system_prompt(),
-                plain_extra,
+                _without_image_note(extra, self._image_note),
                 final_user=final_user,
             )
-            return await self._consume_stream(request_id, messages, params)
+            return await self._consume_stream(request_id, messages, params, progress)
+
+    def _pause_vision(self) -> None:
+        self._vision_available = False
+        self._vision_paused_until = time.monotonic() + self._vision_retry_seconds
+
+    def _resume_vision(self, reason: str) -> None:
+        if self._vision_available and self._vision_paused_until == 0:
+            return
+        self._vision_available = True
+        self._vision_paused_until = 0.0
+        logger.info("Visión reanudada: %s", reason)
+
+    def _expire_vision_pause(self) -> None:
+        if self._vision_available or self._vision_paused_until == 0:
+            return
+        if time.monotonic() >= self._vision_paused_until:
+            self._resume_vision("terminó la pausa")
 
     async def _consume_stream(
         self,
         request_id: str,
         messages: list[ChatMessage],
         params: GenerationParams,
+        progress: _StreamProgress,
     ) -> list[str]:
         parts: list[str] = []
         visible = StreamingEmotionFilter()
         async for chunk in self._client.stream(messages, params):
+            progress.chunks += 1
             parts.append(chunk)
             for shown, emotion in visible.feed(chunk):
                 if not shown and emotion is None:
@@ -538,3 +617,23 @@ def _support_context(summary: str, has_image: bool, previous_ocr: str) -> str:
     if has_image and ocr and ocr == previous_ocr:
         return summary.split(_OCR_MARK, 1)[0]
     return summary
+
+
+class _StreamProgress:
+    def __init__(self) -> None:
+        self.chunks = 0
+
+
+def _is_image_rejection(exc: LLMResponseError) -> bool:
+    if exc.status_code not in _IMAGE_STATUSES:
+        return False
+    detail = (exc.detail or str(exc)).lower()
+    return any(marker in detail for marker in _IMAGE_MARKERS)
+
+
+def _without_image_note(extra: str | None, note: str) -> str | None:
+    if extra == note:
+        return None
+    if extra and extra.endswith(f"\n\n{note}"):
+        return extra[: -len(f"\n\n{note}")]
+    return extra

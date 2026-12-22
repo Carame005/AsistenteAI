@@ -31,6 +31,8 @@ class LoggingSettings(_Section):
     max_bytes: int = Field(default=5_242_880, gt=0)
     backup_count: int = Field(default=5, ge=0)
     log_private_content: bool = False
+    trace_third_party: bool = False
+    event_trace: bool = False
 
 
 class LLMSettings(_Section):
@@ -43,6 +45,8 @@ class LLMSettings(_Section):
     max_tokens: int = Field(default=512, gt=0)
     temperature: float = Field(default=0.8, ge=0, le=2)
     health_check_interval_seconds: float = Field(default=15, gt=0)
+    startup_wait_seconds: float = Field(default=120, gt=0)
+    retry_interval_seconds: float = Field(default=1, gt=0)
 
 
 class VoiceSettings(_Section):
@@ -93,6 +97,7 @@ class PerceptionSettings(_Section):
     vision_max_side: int = Field(default=1024, gt=0)
     vision_max_age_seconds: float = Field(default=30, gt=0)
     force_analysis_seconds: float = Field(default=60, ge=0)
+    vision_retry_seconds: float = Field(default=300, gt=0)
 
 
 class MemorySettings(_Section):

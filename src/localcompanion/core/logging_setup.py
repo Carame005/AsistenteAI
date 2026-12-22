@@ -132,6 +132,9 @@ def setup_logging(settings: LoggingSettings) -> None:
     logging.captureWarnings(True)
     warnings.simplefilter("default")
 
+    _quiet_third_party(settings)
+    _set_event_trace(settings.event_trace)
+
     _CONFIGURED = True
     logging.getLogger(__name__).info(
         "Logging iniciado: archivo=%s consola=%s contenido_privado=%s",
@@ -141,6 +144,21 @@ def setup_logging(settings: LoggingSettings) -> None:
     )
     logging.getLogger(__name__).debug(
         "Formato de log activo; excepciones no controladas redirigidas al log"
+    )
+
+
+_THIRD_PARTY_LOGGERS = ("qasync", "httpcore", "httpcore2", "httpx")
+
+
+def _quiet_third_party(settings: LoggingSettings) -> None:
+    level = logging.DEBUG if settings.trace_third_party else logging.WARNING
+    for name in _THIRD_PARTY_LOGGERS:
+        logging.getLogger(name).setLevel(level)
+
+
+def _set_event_trace(enabled: bool) -> None:
+    logging.getLogger("localcompanion.core.event_bus.trace").setLevel(
+        logging.DEBUG if enabled else logging.INFO
     )
 
 

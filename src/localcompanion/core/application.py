@@ -103,6 +103,7 @@ class Application:
         self._stop = asyncio.Event()
         self._started = False
         self._shutting_down = False
+        self._shutdown_done = asyncio.Event()
 
     async def start(self) -> None:
         if self._started:
@@ -110,6 +111,8 @@ class Application:
             return
 
         self.startup_notices = []
+        self._shutting_down = False
+        self._shutdown_done = asyncio.Event()
         self.settings = load_settings(self.config_path, self.startup_notices)
         voice_state = load_voice_state(notices=self.startup_notices)
         self.settings = self.settings.model_copy(
@@ -181,6 +184,7 @@ class Application:
             recent_message_limit=self.settings.memory.recent_message_limit,
             prompt_manager=prompts,
             memory=self.memory,
+            vision_retry_seconds=self.settings.perception.vision_retry_seconds,
         )
         if self.memory is not None:
             self.conversation.restore_messages(self.memory.recent_messages())
@@ -352,6 +356,9 @@ class Application:
             await self.shutdown()
 
     def request_stop(self) -> None:
+        if self._stop.is_set():
+            logger.debug("La parada ya estaba pedida")
+            return
         logger.debug("Parada solicitada")
         self._stop.set()
 
@@ -359,93 +366,107 @@ class Application:
         await self._stop.wait()
 
     async def shutdown(self) -> None:
+        if self._shutdown_done.is_set():
+            logger.debug("shutdown ignorado: ya había terminado")
+            return
         if self._shutting_down:
             logger.debug("shutdown ignorado: ya estaba en curso")
+            await self._shutdown_done.wait()
             return
         if not self._started:
             logger.debug("shutdown ignorado: la aplicación no llegó a arrancar")
             return
 
         self._shutting_down = True
-        logger.info("Apagando la aplicación")
-        state = self.state
-        scheduler = self.scheduler
-        bus = self.bus
+        try:
+            logger.info("Apagando la aplicación")
+            state = self.state
+            scheduler = self.scheduler
+            bus = self.bus
 
-        if state is not None and state.state is not AppState.SHUTTING_DOWN:
-            try:
-                await state.set_state(AppState.SHUTTING_DOWN, reason="shutdown")
-            except Exception:
-                logger.exception("No se pudo marcar el estado SHUTTING_DOWN")
+            if state is not None and state.state is not AppState.SHUTTING_DOWN:
+                try:
+                    await state.set_state(AppState.SHUTTING_DOWN, reason="shutdown")
+                except Exception:
+                    logger.exception("No se pudo marcar el estado SHUTTING_DOWN")
 
-        if self.emotions is not None:
-            try:
-                await self.emotions.close()
-            except Exception:
-                logger.exception("Error al cerrar el gestor de emociones")
+            if self.emotions is not None:
+                try:
+                    await self.emotions.close()
+                except Exception:
+                    logger.exception("Error al cerrar el gestor de emociones")
 
-        if self.speech is not None:
-            try:
-                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
-                    await self.speech.close()
-            except TimeoutError:
-                logger.error("Timeout al cerrar la entrada de voz")
-            except Exception:
-                logger.exception("Error al cerrar la entrada de voz")
+            if self.speech is not None:
+                try:
+                    async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                        await self.speech.close()
+                except TimeoutError:
+                    logger.error("Timeout al cerrar la entrada de voz")
+                except Exception:
+                    logger.exception("Error al cerrar la entrada de voz")
 
-        if self.voice is not None:
-            try:
-                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
-                    await self.voice.close()
-            except TimeoutError:
-                logger.error("Timeout al cerrar la voz")
-            except Exception:
-                logger.exception("Error al cerrar la voz")
+            if self.voice is not None:
+                try:
+                    async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                        await self.voice.close()
+                except TimeoutError:
+                    logger.error("Timeout al cerrar la voz")
+                except Exception:
+                    logger.exception("Error al cerrar la voz")
 
-        if self.voice_installer is not None:
-            try:
-                await self.voice_installer.aclose()
-            except Exception:
-                logger.exception("Error al cerrar el instalador de voces")
+            if self.voice_installer is not None:
+                try:
+                    await self.voice_installer.aclose()
+                except Exception:
+                    logger.exception("Error al cerrar el instalador de voces")
 
-        if self.behavior is not None:
-            try:
-                self.behavior.close()
-            except Exception:
-                logger.exception("Error al cerrar la iniciativa")
+            if self.behavior is not None:
+                try:
+                    async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                        await self.behavior.aclose()
+                except TimeoutError:
+                    logger.error("Timeout al cerrar la iniciativa")
+                    self.behavior.close()
+                except Exception:
+                    logger.exception("Error al cerrar la iniciativa")
 
-        if self.conversation is not None:
-            try:
-                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
-                    await self.conversation.close()
-            except TimeoutError:
-                logger.error("Timeout al cerrar la conversación")
-            except Exception:
-                logger.exception("Error al cerrar la conversación")
+            if self.conversation is not None:
+                try:
+                    async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                        await self.conversation.close()
+                except TimeoutError:
+                    logger.error("Timeout al cerrar la conversación")
+                except Exception:
+                    logger.exception("Error al cerrar la conversación")
 
-        if self.memory is not None:
-            try:
-                self.memory.close()
-            except Exception:
-                logger.exception("Error al cerrar la memoria")
+            if self.memory is not None:
+                try:
+                    self.memory.close()
+                except Exception:
+                    logger.exception("Error al cerrar la memoria")
 
-        if scheduler is not None:
-            try:
-                async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
-                    await scheduler.shutdown()
-            except TimeoutError:
-                logger.error("Timeout al apagar el scheduler")
+            if scheduler is not None:
+                try:
+                    async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                        await scheduler.shutdown()
+                except TimeoutError:
+                    logger.error("Timeout al apagar el scheduler")
 
-        if bus is not None:
-            try:
-                await bus.close(drain_timeout=SHUTDOWN_TIMEOUT_SECONDS)
-            except Exception:
-                logger.exception("Error al cerrar el EventBus")
+            if bus is not None:
+                try:
+                    await bus.close(drain_timeout=SHUTDOWN_TIMEOUT_SECONDS)
+                except Exception:
+                    logger.exception("Error al cerrar el EventBus")
 
-        self._started = False
-        self._stop.set()
-        logger.info("Aplicación apagada")
-        shutdown_logging()
+            self._started = False
+            self._stop.set()
+            pending = _pending_own_tasks()
+            if pending:
+                logger.warning("Tareas propias aún pendientes al apagar: %s", ", ".join(pending))
+            logger.info("Aplicación apagada")
+            shutdown_logging()
+        finally:
+            self._shutdown_done.set()
 
     def _is_paused(self) -> bool:
         return self.state is not None and self.state.is_paused
@@ -454,3 +475,28 @@ class Application:
         if self.state is None:
             raise RuntimeError("La aplicación no está iniciada")
         return self.state
+
+
+_OWN_TASKS = {
+    "event-bus",
+    "conversation",
+    "emotion-decay",
+    "emotion-talking",
+    "voice-synth",
+    "voice-play",
+    "voice-mouth",
+    "speech-continuous",
+    "behavior-idle",
+}
+
+
+def _pending_own_tasks() -> list[str]:
+    current = asyncio.current_task()
+    names: list[str] = []
+    for task in asyncio.all_tasks():
+        if task is current or task.done():
+            continue
+        name = task.get_name()
+        if name in _OWN_TASKS or name.startswith("job:"):
+            names.append(name)
+    return names
