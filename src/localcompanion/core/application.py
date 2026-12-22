@@ -11,7 +11,11 @@ from localcompanion.ai.llamacpp_client import LlamaCppClient
 from localcompanion.ai.llm_client import LLMClient
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.behavior.behavior_manager import BehaviorManager
-from localcompanion.behavior.behavior_state import apply_behavior_state, load_behavior_state
+from localcompanion.behavior.behavior_state import (
+    apply_behavior_state,
+    apply_unanswered_mode,
+    load_behavior_state,
+)
 from localcompanion.core.config import DEFAULT_CONFIG_PATH, Settings, load_settings
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.logging_setup import (
@@ -138,6 +142,10 @@ class Application:
         behavior_state = load_behavior_state(notices=self.startup_notices)
         initiative_enabled = apply_behavior_state(
             self.settings.behavior.autonomous_actions_enabled,
+            behavior_state,
+        )
+        unanswered_mode = apply_unanswered_mode(
+            self.settings.behavior.unanswered_mode,
             behavior_state,
         )
         memory_enabled = self.settings.memory.enabled
@@ -315,6 +323,7 @@ class Application:
             self.state,
             self.settings.behavior,
             initiative_enabled=initiative_enabled,
+            unanswered_mode=unanswered_mode,
             observation_enabled=lambda: (
                 self.screen_watcher is not None and self.screen_watcher.enabled
             ),

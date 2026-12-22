@@ -10,6 +10,7 @@ import numpy as np
 
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
+    ApplicationChanged,
     BaseEvent,
     EventType,
     ScreenAnalysisCompleted,
@@ -233,14 +234,41 @@ def test_mask_regions_clips_to_the_frame() -> None:
     assert frame[0, 4, 0] == 40
 
 
-async def test_own_foreground_window_is_not_captured() -> None:
-    bus, _state, watcher, capture, ocr, _analyzer = await _watcher(
-        window=WindowInfo("LocalCompanion", "python.exe", pid=os.getpid()),
+async def test_own_foreground_window_updates_frame_without_analysis() -> None:
+    bus, _state, watcher, capture, ocr, analyzer = await _watcher(
+        frames=[_frame(10), _frame(40)],
+        own_rects=[(2, 1, 8, 5)],
+        window=WindowInfo("Editor", "C:/Apps/editor.exe"),
     )
+    changes: list[ApplicationChanged] = []
+
+    async def on_app(event: BaseEvent) -> None:
+        assert isinstance(event, ApplicationChanged)
+        changes.append(event)
+
+    bus.subscribe(EventType.APPLICATION_CHANGED, on_app)
     try:
         await watcher.tick()
-        assert capture.calls == 0
-        assert ocr.calls == 0
+        await asyncio.sleep(0.05)
+        assert ocr.calls == 1
+        assert len(changes) == 1
+        watcher._windows.window = WindowInfo(  # type: ignore[attr-defined]
+            "LocalCompanion",
+            "python.exe",
+            pid=os.getpid(),
+        )
+        await watcher.tick()
+        await asyncio.sleep(0.05)
+        assert capture.calls == 2
+        assert ocr.calls == 1
+        assert len(changes) == 1
+        assert analyzer.last_frame is not None
+        assert np.all(analyzer.last_frame[1:5, 2:8] == 0)
+        assert analyzer.last_frame[0, 0, 0] == 40
+        watcher._windows.window = WindowInfo("Editor", "C:/Apps/editor.exe")  # type: ignore[attr-defined]
+        await watcher.tick()
+        await asyncio.sleep(0.05)
+        assert len(changes) == 1
     finally:
         await bus.close()
 

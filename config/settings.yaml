@@ -83,6 +83,8 @@ behavior:
   periodic_comment_seconds: 60
   idle_initiative_seconds: 25
   max_unanswered_initiatives: 2
+  unanswered_mode: backoff
+  max_idle_backoff_seconds: 300
 
 avatar:
   enabled: true

@@ -77,7 +77,11 @@ class ScreenWatcher:
             return
         window = self._windows.read()
         if window.pid and window.pid == os.getpid():
-            logger.debug("Ventana propia en primer plano; no se captura")
+            frame = np.array(self._capture.capture(), copy=True)
+            mask_regions(frame, self._own_rects(), getattr(self._capture, "origin", (0, 0)))
+            self._analyzer.store_frame(frame)
+            self.captures += 1
+            logger.debug("Ventana propia en primer plano; solo se actualiza el frame")
             return
         if is_excluded(window, self.excluded_applications):
             logger.debug("Ventana excluida; no se captura")

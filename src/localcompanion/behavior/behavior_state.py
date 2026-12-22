@@ -14,10 +14,14 @@ logger = logging.getLogger(__name__)
 BEHAVIOR_STATE_PATH = Path("data/behavior_state.json")
 
 
+_UNANSWERED_MODES = {"backoff", "steady"}
+
+
 class BehaviorState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     initiative_enabled: bool | None = None
+    unanswered_mode: str | None = None
 
 
 def load_behavior_state(
@@ -49,3 +53,10 @@ def apply_behavior_state(enabled: bool, state: BehaviorState) -> bool:
     if state.initiative_enabled is None:
         return enabled
     return state.initiative_enabled
+
+
+def apply_unanswered_mode(default: str, state: BehaviorState) -> str:
+    """El modo guardado tiene prioridad sobre el YAML si es válido."""
+    if state.unanswered_mode in _UNANSWERED_MODES:
+        return state.unanswered_mode
+    return default

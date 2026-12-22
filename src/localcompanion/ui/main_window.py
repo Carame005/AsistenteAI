@@ -10,6 +10,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QCloseEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -47,6 +48,7 @@ class ChatWindow(QMainWindow):
         on_observation_settings: Callable[[], None] | None = None,
         on_memory: Callable[[], None] | None = None,
         on_initiative_toggle: Callable[[bool], None] | None = None,
+        on_unanswered_mode: Callable[[str], None] | None = None,
         on_typing: Callable[[], None] | None = None,
         on_shutdown_all: Callable[[], None] | None = None,
     ) -> None:
@@ -68,6 +70,7 @@ class ChatWindow(QMainWindow):
         self._on_observation_settings = on_observation_settings
         self._on_memory = on_memory
         self._on_initiative_toggle = on_initiative_toggle
+        self._on_unanswered_mode = on_unanswered_mode
         self._on_typing = on_typing
         self._on_shutdown_all = on_shutdown_all
         self._talk_held = False
@@ -97,6 +100,9 @@ class ChatWindow(QMainWindow):
         self.memory_button = QPushButton("Memoria")
         self.shutdown_button = QPushButton("Apagar todo")
         self.initiative_box = QCheckBox("Iniciativa")
+        self.unanswered_box = QComboBox()
+        self.unanswered_box.addItem("Sin respuesta: espaciar", "backoff")
+        self.unanswered_box.addItem("Sin respuesta: ritmo fijo", "steady")
         self.initiative_label = QLabel("Iniciativa: apagada")
         self.state_label = QLabel("Estado: -")
         self.llm_label = QLabel("LLM: comprobando")
@@ -116,6 +122,7 @@ class ChatWindow(QMainWindow):
         buttons.addWidget(self.observe_button)
         buttons.addWidget(self.memory_button)
         buttons.addWidget(self.initiative_box)
+        buttons.addWidget(self.unanswered_box)
         buttons.addWidget(self.shutdown_button)
 
         status = QHBoxLayout()
@@ -173,6 +180,9 @@ class ChatWindow(QMainWindow):
         self.initiative_box.toggled.connect(self._initiative_toggle)
         if self._on_initiative_toggle is None:
             self.initiative_box.setEnabled(False)
+        self.unanswered_box.currentIndexChanged.connect(self._unanswered_changed)
+        if self._on_unanswered_mode is None:
+            self.unanswered_box.setEnabled(False)
         self.shutdown_button.clicked.connect(self._shutdown_all)
         if self._on_shutdown_all is None:
             self.shutdown_button.setEnabled(False)
@@ -288,6 +298,21 @@ class ChatWindow(QMainWindow):
         self.initiative_label.setText("Iniciativa: activa" if enabled else "Iniciativa: apagada")
         if self._on_initiative_toggle is not None:
             self._on_initiative_toggle(enabled)
+
+    def set_unanswered_mode(self, mode: str) -> None:
+        index = self.unanswered_box.findData(mode)
+        if index < 0:
+            index = 0
+        self.unanswered_box.blockSignals(True)
+        self.unanswered_box.setCurrentIndex(index)
+        self.unanswered_box.blockSignals(False)
+
+    def _unanswered_changed(self, _index: int) -> None:
+        if self._on_unanswered_mode is None:
+            return
+        mode = self.unanswered_box.currentData()
+        if isinstance(mode, str):
+            self._on_unanswered_mode(mode)
 
     def _typing(self, _text: str) -> None:
         if self._on_typing is not None:

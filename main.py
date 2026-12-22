@@ -204,6 +204,13 @@ async def _run(qt_app: QApplication) -> None:
         current = load_behavior_state()
         save_behavior_state(current.model_copy(update={"initiative_enabled": enabled}))
 
+    def unanswered_mode(mode: str) -> None:
+        if companion.behavior is None:
+            return
+        companion.behavior.set_unanswered_mode(mode)
+        current = load_behavior_state()
+        save_behavior_state(current.model_copy(update={"unanswered_mode": mode}))
+
     def typing() -> None:
         if companion.behavior is not None:
             companion.behavior.note_user_activity()
@@ -253,6 +260,7 @@ async def _run(qt_app: QApplication) -> None:
         on_observation_settings=open_observation,
         on_memory=open_memory,
         on_initiative_toggle=initiative_toggle,
+        on_unanswered_mode=unanswered_mode,
         on_typing=typing,
         on_shutdown_all=shutdown_all,
     )
@@ -267,6 +275,7 @@ async def _run(qt_app: QApplication) -> None:
         window.observe_box.setChecked(companion.screen_watcher.enabled)
     if companion.behavior is not None:
         window.initiative_box.setChecked(companion.behavior.initiative_enabled)
+        window.set_unanswered_mode(companion.behavior.unanswered_mode)
     window.show()
     await show_first_run(companion, window)
     for notice in companion.startup_notices:

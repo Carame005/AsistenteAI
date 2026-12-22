@@ -61,6 +61,7 @@ class BehaviorManager:
         settings: BehaviorSettings,
         *,
         initiative_enabled: bool,
+        unanswered_mode: str = "backoff",
         observation_enabled: Callable[[], bool],
         request_comment: Callable[[str, str], bool],
         cancel_comment: Callable[[], object],
@@ -70,6 +71,9 @@ class BehaviorManager:
         self._state = state
         self._settings = settings
         self.initiative_enabled = initiative_enabled
+        self.unanswered_mode = (
+            unanswered_mode if unanswered_mode in {"backoff", "steady"} else "backoff"
+        )
         self._observation_enabled = observation_enabled
         self._request_comment = request_comment
         self._cancel_comment = cancel_comment
@@ -95,7 +99,11 @@ class BehaviorManager:
         self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_response)
         self._last_interaction = self._clock()
         self._idle_task = asyncio.create_task(self._idle_loop(), name="behavior-idle")
-        logger.debug("BehaviorManager suscrito; iniciativa=%s", self.initiative_enabled)
+        logger.debug(
+            "BehaviorManager suscrito; iniciativa=%s sin_respuesta=%s",
+            self.initiative_enabled,
+            self.unanswered_mode,
+        )
 
     def close(self) -> None:
         self._stop_idle()
@@ -127,6 +135,13 @@ class BehaviorManager:
     def set_initiative(self, enabled: bool) -> None:
         self.initiative_enabled = enabled
         logger.info("Iniciativa enabled=%s", enabled)
+
+    def set_unanswered_mode(self, mode: str) -> None:
+        if mode not in {"backoff", "steady"}:
+            logger.warning("Modo sin respuesta ignorado: %s", mode)
+            return
+        self.unanswered_mode = mode
+        logger.info("Modo sin respuesta=%s", mode)
 
     def note_user_activity(self) -> None:
         now = self._clock()
@@ -185,12 +200,29 @@ class BehaviorManager:
             logger.debug("Temporizador de silencio detenido")
             raise
 
+    def _current_idle_interval(self) -> float:
+        """Intervalo de silencio vigente. En backoff crece si el usuario no responde."""
+        base = self._settings.idle_initiative_seconds
+        if self.unanswered_mode != "backoff" or base <= 0:
+            return base
+        extra = self._unanswered - self._settings.max_unanswered_initiatives
+        if extra < 0:
+            return base
+        interval = base * (2 ** (extra + 1))
+        return min(interval, self._settings.max_idle_backoff_seconds)
+
     async def check_idle(self) -> None:
-        interval = self._settings.idle_initiative_seconds
-        if interval <= 0:
+        if self._settings.idle_initiative_seconds <= 0:
             return
+        interval = self._current_idle_interval()
         if self._clock() - self._last_interaction < interval:
             return
+        logger.debug(
+            "Silencio de iniciativa; intervalo=%.0f s sin_respuesta=%s modo=%s",
+            interval,
+            self._unanswered,
+            self.unanswered_mode,
+        )
         self._last_interaction = self._clock()
         if self._observation_enabled():
             await self._consider(
@@ -240,7 +272,12 @@ class BehaviorManager:
                 reason=reason,
             )
         )
-        rejection = self._rejection(kind, application, skip_global_cooldown=skip_global_cooldown)
+        rejection = self._rejection(
+            kind,
+            application,
+            skip_global_cooldown=skip_global_cooldown,
+            skip_spacing=reason == "silencio",
+        )
         if rejection is not None:
             await self._bus.publish(
                 AutonomousActionRejected(
@@ -271,7 +308,10 @@ class BehaviorManager:
         self._approved_at.append(now)
         self._last_commented_summary = summary
         self._last_interaction = now
-        self._unanswered += 1
+        if kind is InitiativeKind.REACTION:
+            self._unanswered = 0
+        else:
+            self._unanswered += 1
         self._spontaneous_active = True
         await self._bus.publish(
             AutonomousActionApproved(
@@ -290,6 +330,7 @@ class BehaviorManager:
         application: str,
         *,
         skip_global_cooldown: bool = False,
+        skip_spacing: bool = False,
     ) -> str | None:
         if not self.initiative_enabled:
             return "iniciativa_desactivada"
@@ -300,12 +341,24 @@ class BehaviorManager:
             return "en_pausa"
         if self._state.state is not AppState.IDLE:
             return "estado_no_idle"
-        if self._unanswered >= self._settings.max_unanswered_initiatives:
-            return "sin_respuesta"
         now = self._clock()
         grace = self._settings.user_activity_grace_seconds
         if self._last_user_activity and now - self._last_user_activity < grace:
             return "usuario_activo"
+        if (
+            not skip_spacing
+            and self.unanswered_mode == "backoff"
+            and kind is InitiativeKind.COMMENT
+            and self._settings.idle_initiative_seconds > 0
+            and self._last_interaction
+            and now - self._last_interaction < self._current_idle_interval()
+        ):
+            logger.debug(
+                "Comentario espaciado; intervalo=%.0f s sin_respuesta=%s",
+                self._current_idle_interval(),
+                self._unanswered,
+            )
+            return "espaciado"
         if (
             not skip_global_cooldown
             and self._last_global

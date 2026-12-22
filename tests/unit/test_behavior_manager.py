@@ -55,21 +55,22 @@ async def _ready(
     await state.set_state(AppState.IDLE)
     clock = FakeClock()
     conversation = FakeConversation()
+    chosen = settings or BehaviorSettings(
+        autonomous_actions_enabled=enabled,
+        global_cooldown_seconds=90,
+        max_spontaneous_actions_per_hour=8,
+        event_cooldown_seconds=600,
+        user_activity_grace_seconds=20,
+        min_summary_change=0.3,
+        periodic_comment_seconds=0,
+        idle_initiative_seconds=0,
+    )
     manager = BehaviorManager(
         bus,
         state,
-        settings
-        or BehaviorSettings(
-            autonomous_actions_enabled=enabled,
-            global_cooldown_seconds=90,
-            max_spontaneous_actions_per_hour=8,
-            event_cooldown_seconds=600,
-            user_activity_grace_seconds=20,
-            min_summary_change=0.3,
-            periodic_comment_seconds=0,
-            idle_initiative_seconds=0,
-        ),
+        chosen,
         initiative_enabled=enabled,
+        unanswered_mode=chosen.unanswered_mode,
         observation_enabled=lambda: observation,
         request_comment=conversation.request_spontaneous,
         cancel_comment=conversation.cancel_spontaneous,
@@ -298,7 +299,11 @@ async def test_idle_timer_comments_screen_or_starts_a_topic() -> None:
         await manager.check_idle()
         await _settle()
         assert len(conversation.calls) == 2
-        assert rejected[-1].reason == "sin_respuesta"
+        assert all(item.reason != "sin_respuesta" for item in rejected)
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 3
     finally:
         manager.close()
         await bus.close()
@@ -339,6 +344,124 @@ async def test_user_reply_resets_unanswered_initiatives() -> None:
         await _settle()
         assert len(conversation.calls) == 2
         assert all(item.reason != "sin_respuesta" for item in rejected)
+    finally:
+        manager.close()
+        await bus.close()
+
+
+def _backoff_settings(*, mode: str = "backoff") -> BehaviorSettings:
+    return BehaviorSettings(
+        user_activity_grace_seconds=0,
+        idle_initiative_seconds=25,
+        max_unanswered_initiatives=2,
+        global_cooldown_seconds=0,
+        event_cooldown_seconds=0,
+        max_spontaneous_actions_per_hour=40,
+        unanswered_mode=mode,
+        max_idle_backoff_seconds=300,
+        periodic_comment_seconds=0,
+        min_summary_change=0.3,
+    )
+
+
+async def test_backoff_spaces_unanswered_comments() -> None:
+    bus, _state, manager, conversation, clock, _approved, rejected = await _ready(
+        settings=_backoff_settings()
+    )
+    try:
+        manager._last_summary = "sala"
+        for _ in range(2):
+            clock.advance(25)
+            await manager.check_idle()
+            await _settle()
+        assert len(conversation.calls) == 2
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 2
+        await _screen(bus, "Aplicación: code.exe | Texto: un cambio muy distinto en la sala")
+        assert len(conversation.calls) == 2
+        assert rejected[-1].reason == "espaciado"
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 3
+        clock.advance(50)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 3
+        clock.advance(50)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 4
+    finally:
+        manager.close()
+        await bus.close()
+
+
+async def test_steady_keeps_the_same_interval() -> None:
+    bus, _state, manager, conversation, clock, _approved, _rejected = await _ready(
+        settings=_backoff_settings(mode="steady")
+    )
+    try:
+        manager._last_summary = "sala"
+        for expected in range(1, 5):
+            clock.advance(25)
+            await manager.check_idle()
+            await _settle()
+            assert len(conversation.calls) == expected
+    finally:
+        manager.close()
+        await bus.close()
+
+
+async def test_reaction_resets_backoff() -> None:
+    bus, _state, manager, conversation, clock, _approved, _rejected = await _ready(
+        settings=_backoff_settings()
+    )
+    try:
+        manager._last_summary = "sala"
+        for _ in range(2):
+            clock.advance(25)
+            await manager.check_idle()
+            await _settle()
+        assert len(conversation.calls) == 2
+        clock.advance(25)
+        await bus.publish(
+            ApplicationChanged(source="test", application="chrome.exe", title="Vídeo")
+        )
+        await _screen(
+            bus,
+            "Aplicación: chrome.exe | Texto: un vídeo nuevo",
+            application="chrome.exe",
+        )
+        assert conversation.calls[-1][0] == "REACTION"
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert conversation.calls[-1][0] == "COMMENT"
+        assert len(conversation.calls) == 4
+    finally:
+        manager.close()
+        await bus.close()
+
+
+async def test_reply_resets_backoff() -> None:
+    bus, _state, manager, conversation, clock, _approved, _rejected = await _ready(
+        settings=_backoff_settings()
+    )
+    try:
+        manager._last_summary = "sala"
+        for _ in range(2):
+            clock.advance(25)
+            await manager.check_idle()
+            await _settle()
+        await bus.publish(UserMessage(source="test", text="sigo aquí"))
+        await _settle()
+        clock.advance(25)
+        await manager.check_idle()
+        await _settle()
+        assert len(conversation.calls) == 3
     finally:
         manager.close()
         await bus.close()

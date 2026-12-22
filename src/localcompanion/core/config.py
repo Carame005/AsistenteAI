@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +115,17 @@ class BehaviorSettings(_Section):
     min_summary_change: float = Field(default=0.3, ge=0, le=1)
     periodic_comment_seconds: float = Field(default=60, ge=0)
     idle_initiative_seconds: float = Field(default=25, ge=0)
+    # Comentarios a ritmo normal antes de empezar a espaciar en modo backoff.
     max_unanswered_initiatives: int = Field(default=2, ge=0)
+    unanswered_mode: str = "backoff"
+    max_idle_backoff_seconds: float = Field(default=300, gt=0)
+
+    @field_validator("unanswered_mode")
+    @classmethod
+    def _unanswered_mode(cls, value: str) -> str:
+        if value not in {"backoff", "steady"}:
+            raise ValueError("unanswered_mode debe ser backoff o steady")
+        return value
 
 
 class AvatarPosition(_Section):
