@@ -22,6 +22,8 @@ from localcompanion.core.events import (
     UserMessage,
 )
 from localcompanion.core.state_manager import AppState, StateManager
+from localcompanion.perception.app_context import AppContext, ObservationSnapshot
+from localcompanion.perception.window_info import WindowInfo, WindowReader
 
 
 async def _ready(client: FakeLLMClient, screen_image=None):
@@ -559,6 +561,115 @@ async def test_image_log_records_skip_reason(caplog) -> None:
             async with asyncio.timeout(1):
                 await done.wait()
         assert "imagen=no motivo=antigua" in caplog.text
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_turn_injects_fresh_observation_and_short_tokens() -> None:
+    snapshot = ObservationSnapshot(
+        application="Discord.exe",
+        title="general",
+        executable="C:/Apps/Discord.exe",
+        pid=4,
+        ocr_text="Luis: ya voy",
+        summary="Aplicación activa: Discord.exe | Título: general | Texto: Luis: ya voy",
+        context=AppContext(
+            process="Discord.exe",
+            kind="chat",
+            sheet="Canal de amigos.",
+            attention="Céntrate únicamente en los últimos mensajes del canal.",
+        ),
+        captured_at=1.0,
+    )
+
+    async def refresh() -> ObservationSnapshot:
+        return snapshot
+
+    client = FakeLLMClient(["[happy] Luis ya llega"])
+    bus, _state, manager = await _ready(client, screen_image=lambda: b"jpeg")
+    manager.set_observation(
+        refresh_observation=refresh,
+        window_reader=None,
+        observation_enabled=lambda: True,
+        observation_max_tokens=64,
+    )
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="test", text="qué dicen"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        system = client.last_messages[0].content
+        assert "Aplicación activa: Discord.exe | Título: general" in system
+        assert "Luis: ya voy" in system
+        assert "Canal de amigos." in system
+        assert "últimos mensajes" in system
+        assert client.last_params is not None
+        assert client.last_params.max_tokens == 64
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_spontaneous_comment_is_dropped_when_window_changes() -> None:
+    snapshot = ObservationSnapshot(
+        application="Hades.exe",
+        title="Hades",
+        executable="C:/Games/Hades.exe",
+        pid=10,
+        ocr_text="HP 12",
+        summary="Aplicación activa: Hades.exe | Título: Hades | Texto: HP 12",
+        context=AppContext(
+            process="Hades.exe",
+            kind="game",
+            sheet="",
+            attention="Ignora menús estáticos o bordes del HUD.",
+        ),
+        captured_at=1.0,
+    )
+
+    class SwitchingWindows(WindowReader):
+        def __init__(self) -> None:
+            self.window = WindowInfo("Hades", "C:/Games/Hades.exe", pid=10)
+
+        def read(self) -> WindowInfo:
+            return self.window
+
+    windows = SwitchingWindows()
+
+    async def refresh() -> ObservationSnapshot:
+        return snapshot
+
+    client = FakeLLMClient(hang=True)
+    bus, _state, manager = await _ready(client)
+    manager.set_observation(
+        refresh_observation=refresh,
+        window_reader=windows,
+        observation_enabled=lambda: True,
+        observation_max_tokens=64,
+    )
+    completed: list[AIResponseCompleted] = []
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        assert isinstance(event, AIResponseCompleted)
+        completed.append(event)
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "sala")
+        await client.started.wait()
+        windows.window = WindowInfo("YouTube", "C:/Apps/chrome.exe", pid=22)
+        async with asyncio.timeout(2):
+            await done.wait()
+        assert completed[0].cancelled is True
+        assert manager.context.messages == ()
     finally:
         await manager.close()
         await bus.close()

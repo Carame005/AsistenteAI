@@ -7,7 +7,7 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from uuid import uuid4
 
 from localcompanion.ai.context_builder import ContextBuilder
@@ -36,6 +36,12 @@ from localcompanion.core.events import (
 )
 from localcompanion.core.logging_setup import private
 from localcompanion.core.state_manager import AppState, StateManager
+from localcompanion.perception.app_context import (
+    ObservationSnapshot,
+    observation_prompt,
+    window_changed_drastically,
+)
+from localcompanion.perception.window_info import WindowInfo, WindowReader
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +73,10 @@ class ConversationManager:
         memory: object | None = None,
         screen_image: Callable[[], bytes | None] | None = None,
         vision_retry_seconds: float = 300,
+        refresh_observation: Callable[[], Awaitable[ObservationSnapshot | None]] | None = None,
+        window_reader: WindowReader | None = None,
+        observation_enabled: Callable[[], bool] | None = None,
+        observation_max_tokens: int = 128,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -92,9 +102,40 @@ class ConversationManager:
         self._last_ocr = ""
         self._image_note = _IMAGE_NOTE
         self.screen_summary = ""
+        self._refresh_observation = refresh_observation
+        self._window_reader = window_reader
+        self._observation_enabled = observation_enabled
+        self._observation_max_tokens = observation_max_tokens
+        self._snapshot: ObservationSnapshot | None = None
+        self._turn_window: WindowInfo | None = None
+        self._speech_guard_window: WindowInfo | None = None
+        self._stale_spontaneous = False
 
     def set_screen_image(self, screen_image: Callable[[], bytes | None] | None) -> None:
         self._screen_image = screen_image
+
+    def set_observation(
+        self,
+        *,
+        refresh_observation: Callable[[], Awaitable[ObservationSnapshot | None]] | None,
+        window_reader: WindowReader | None,
+        observation_enabled: Callable[[], bool] | None,
+        observation_max_tokens: int,
+    ) -> None:
+        self._refresh_observation = refresh_observation
+        self._window_reader = window_reader
+        self._observation_enabled = observation_enabled
+        self._observation_max_tokens = observation_max_tokens
+
+    def speech_allowed(self) -> bool:
+        """La iniciativa no debe hablar si la ventana cambió durante la generación."""
+        guarded = self._speech_guard_window
+        if guarded is None or self._window_reader is None:
+            return True
+        current = self._window_reader.read()
+        if current.pid and guarded.pid and current.pid == guarded.pid:
+            return True
+        return not window_changed_drastically(guarded, current)
 
     @property
     def pending_text(self) -> str | None:
@@ -223,6 +264,7 @@ class ConversationManager:
                 return
         logger.debug("Turno de usuario recibido texto=%s", private(text))
         self._spontaneous = False
+        self._speech_guard_window = None
         spoken = event.source == "speech_input"
         self._pending_spoken = spoken
         self._task = asyncio.create_task(
@@ -253,36 +295,74 @@ class ConversationManager:
             await self._bus.publish(
                 AIResponseStarted(source="conversation_manager", request_id=request_id)
             )
+            observe = not (spontaneous and kind == "CONVERSATION")
+            snapshot = await self._refresh_for_turn() if observe else None
             extra = self._turn_context("" if spontaneous else text)
             if spoken and not spontaneous:
                 extra = _SPOKEN_NOTE if not extra else f"{extra}\n\n{_SPOKEN_NOTE}"
+            if snapshot is not None:
+                self.screen_summary = snapshot.summary
+                extra = (
+                    observation_prompt(snapshot)
+                    if not extra
+                    else f"{observation_prompt(snapshot)}\n\n{extra}"
+                )
             if spontaneous and kind == "CONVERSATION":
                 image = None
             else:
                 image = self._image_for_turn(request_id)
             final_user = None
+            support = snapshot.summary if snapshot is not None else text
             if spontaneous:
-                context = _support_context(text, image is not None, self._last_ocr)
+                context = _support_context(support, image is not None, self._last_ocr)
+                attention = snapshot.context.attention if snapshot is not None else ""
                 final_user = _spontaneous_instruction(
                     kind or "COMMENT",
                     context,
                     tuple(self._recent_spontaneous),
+                    attention=attention,
                 )
             if image is not None:
                 self._image_note = self._note_for_turn(spontaneous=spontaneous)
                 extra = self._image_note if not extra else f"{extra}\n\n{self._image_note}"
+            observing = snapshot is not None or image is not None
             params = GenerationParams(
                 model=self._settings.model,
                 temperature=self._settings.temperature,
-                max_tokens=self._settings.max_tokens,
+                max_tokens=self._max_tokens_for_turn(observing=observing),
             )
-            parts = await self._stream_reply(
-                request_id,
-                extra,
-                final_user,
-                params,
-                images=(image,) if image is not None else (),
-            )
+            watch = None
+            if spontaneous and observe and self._turn_window is not None:
+                watch = asyncio.create_task(self._watch_stale_window(), name="conversation-stale")
+            try:
+                parts = await self._stream_reply(
+                    request_id,
+                    extra,
+                    final_user,
+                    params,
+                    images=(image,) if image is not None else (),
+                )
+            finally:
+                if watch is not None:
+                    watch.cancel()
+                    try:
+                        await watch
+                    except asyncio.CancelledError:
+                        pass
+            if spontaneous and not self.speech_allowed():
+                self._stale_spontaneous = True
+            if self._stale_spontaneous:
+                logger.info("Comentario autónomo descartado: la ventana activa cambió")
+                await self._bus.publish(
+                    AIResponseCompleted(
+                        source="conversation_manager",
+                        request_id=request_id,
+                        text="",
+                        finish_reason="stale_window",
+                        cancelled=True,
+                    )
+                )
+                return
             parsed = self._parser.parse("".join(parts))
             finish = getattr(self._client, "last_finish_reason", None)
             if parsed.text:
@@ -290,7 +370,9 @@ class ConversationManager:
                     self._context.add_spontaneous(parsed.text)
                     self._recent_spontaneous.append(parsed.text)
                     self._last_spontaneous_text = parsed.text
-                    self._last_ocr = _ocr_text(text)
+                    self._last_ocr = (
+                        snapshot.ocr_text if snapshot is not None else _ocr_text(support)
+                    )
                 else:
                     self._context.add("assistant", parsed.text)
                 if self._memory is not None:
@@ -348,9 +430,58 @@ class ConversationManager:
                 )
             )
         finally:
+            if self._stale_spontaneous:
+                self._speech_guard_window = None
             self._spontaneous = False
+            self._stale_spontaneous = False
+            self._turn_window = None
+            self._snapshot = None
             if self._state.state is AppState.THINKING:
                 await self._state.set_state(AppState.IDLE, reason="turn_finished")
+
+    async def _refresh_for_turn(self) -> ObservationSnapshot | None:
+        if self._refresh_observation is None:
+            return None
+        try:
+            snapshot = await self._refresh_observation()
+        except Exception:
+            logger.debug("No se pudo refrescar la observación del turno", exc_info=True)
+            return None
+        self._snapshot = snapshot
+        if snapshot is None:
+            self._turn_window = None
+            return None
+        self._turn_window = WindowInfo(
+            title=snapshot.title,
+            executable=snapshot.executable,
+            pid=snapshot.pid,
+        )
+        if self._spontaneous:
+            self._speech_guard_window = self._turn_window
+        return snapshot
+
+    async def _watch_stale_window(self) -> None:
+        try:
+            while not self._stale_spontaneous:
+                await asyncio.sleep(0.25)
+                if not self.speech_allowed():
+                    self._stale_spontaneous = True
+                    logger.info("La ventana activa cambió durante un comentario autónomo")
+                    task = self._task
+                    if task is not None and not task.done():
+                        task.cancel()
+                    return
+        except asyncio.CancelledError:
+            return
+
+    def _max_tokens_for_turn(self, *, observing: bool) -> int:
+        if self._observation_enabled is not None:
+            session = self._observation_enabled()
+        else:
+            session = observing
+        if session:
+            return min(self._settings.max_tokens, self._observation_max_tokens)
+        return self._settings.max_tokens
 
     def _image_for_turn(self, request_id: str) -> bytes | None:
         self._expire_vision_pause()
@@ -534,7 +665,7 @@ class ConversationManager:
 
     def _turn_context(self, user_text: str) -> str | None:
         parts: list[str] = []
-        if self.screen_summary and user_text:
+        if self.screen_summary and user_text and self._snapshot is None:
             parts.append(
                 "Contexto de pantalla reciente, puede estar desfasado. "
                 "Úsalo solo si ayuda a responder:\n" + self.screen_summary
@@ -549,7 +680,13 @@ class ConversationManager:
         return "\n\n".join(parts)
 
 
-def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> str:
+def _spontaneous_instruction(
+    kind: str,
+    context: str,
+    recent: Sequence[str],
+    *,
+    attention: str = "",
+) -> str:
     """Pide un comentario corto y concreto, distinto de los anteriores."""
     if kind == "CONVERSATION":
         lines = [
@@ -572,16 +709,22 @@ def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> 
         "Di una frase, dos como máximo, en español coloquial.",
         "Fíjate en un detalle concreto de la imagen: un enemigo, un objeto, la vida, "
         "la sala o algo raro.",
-        "Reacciona con una opinión, una broma o una duda. Una pregunta, como mucho, "
-        "cada tres comentarios.",
-        "Puedes bromear, preguntar o mostrar interés. No insultes ni critiques todo.",
-        "No sermonees ni des consejos.",
-        "No describas la pantalla en general.",
-        'No empieces con "Parece que" ni con "Veo que".',
-        "No desees suerte ni cierres con una despedida.",
-        "No des órdenes ni inventes acciones.",
-        "No uses emojis.",
     ]
+    if attention:
+        lines.append(attention)
+    lines.extend(
+        [
+            "Reacciona con una opinión, una broma o una duda. Una pregunta, como mucho, "
+            "cada tres comentarios.",
+            "Puedes bromear, preguntar o mostrar interés. No insultes ni critiques todo.",
+            "No sermonees ni des consejos.",
+            "No describas la pantalla en general.",
+            'No empieces con "Parece que" ni con "Veo que".',
+            "No desees suerte ni cierres con una despedida.",
+            "No des órdenes ni inventes acciones.",
+            "No uses emojis.",
+        ]
+    )
     if kind == "REACTION":
         lines.append("Puedes mencionar brevemente a qué ha cambiado el usuario.")
     else:

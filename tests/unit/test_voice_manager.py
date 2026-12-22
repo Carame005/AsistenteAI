@@ -177,6 +177,36 @@ async def test_new_response_cancels_previous_speech() -> None:
         await bus.close()
 
 
+async def test_stale_window_blocks_playback() -> None:
+    engine = FakeTTS()
+    player = FakePlayer()
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    allowed = {"ok": False}
+    manager = VoiceManager(
+        bus,
+        state,
+        engine,
+        player,  # type: ignore[arg-type]
+        enabled=True,
+        active_voice_id="demo",
+        speech_rate=1.0,
+        playback_allowed=lambda: allowed["ok"],
+    )
+    manager.start()
+    try:
+        await bus.publish(AIResponseStarted(source="test", request_id="r1"))
+        await bus.publish(AIResponseCompleted(source="test", request_id="r1", text="Hola."))
+        await asyncio.sleep(0.05)
+        assert player.played == 0
+        assert engine.spoken == ["Hola."]
+    finally:
+        await manager.close()
+        await bus.close()
+
+
 async def test_engine_failure_keeps_running() -> None:
     engine = FakeTTS(fail=True)
     player = FakePlayer()

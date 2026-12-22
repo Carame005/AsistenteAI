@@ -18,7 +18,7 @@ from localcompanion.perception.window_info import WindowInfo, WindowReader
 
 
 class _Capture(ScreenCapture):
-    def capture(self) -> np.ndarray:
+    def capture(self, region=None) -> np.ndarray:
         return np.full((32, 48, 4), 40, dtype=np.uint8)
 
 

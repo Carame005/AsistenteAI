@@ -98,6 +98,11 @@ class PerceptionSettings(_Section):
     vision_max_age_seconds: float = Field(default=30, gt=0)
     force_analysis_seconds: float = Field(default=60, ge=0)
     vision_retry_seconds: float = Field(default=300, gt=0)
+    capture_active_window: bool = True
+    jit_capture: bool = True
+    ocr_max_chars: int = Field(default=1200, gt=0)
+    observation_max_tokens: int = Field(default=128, gt=0)
+    contexts_dir: Path = Path("config/contexts")
 
 
 class MemorySettings(_Section):

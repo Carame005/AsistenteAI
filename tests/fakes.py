@@ -34,6 +34,7 @@ class FakeLLMClient(LLMClient):
         self.started = asyncio.Event()
         self.last_messages: list[ChatMessage] = []
         self.seen_images: list[tuple[bytes, ...]] = []
+        self.last_params: GenerationParams | None = None
         self.fail_with_image = False
         self.health_results: list[LLMHealth] = []
         self.stream_errors: list[Exception] = []
@@ -57,6 +58,7 @@ class FakeLLMClient(LLMClient):
     ) -> AsyncIterator[str]:
         self.calls += 1
         self.last_messages = list(messages)
+        self.last_params = params
         images = tuple(image for item in messages for image in item.images)
         self.seen_images.append(images)
         self.started.set()

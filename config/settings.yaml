@@ -67,6 +67,11 @@ perception:
   vision_max_age_seconds: 30
   force_analysis_seconds: 60
   vision_retry_seconds: 300
+  capture_active_window: true
+  jit_capture: true
+  ocr_max_chars: 1200
+  observation_max_tokens: 128
+  contexts_dir: config/contexts
 
 memory:
   enabled: true

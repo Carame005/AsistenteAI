@@ -106,6 +106,7 @@ class VoiceManager:
         is_paused: Callable[[], bool] | None = None,
         mouth_open_threshold: float = 0.02,
         mouth_close_ms: int = 80,
+        playback_allowed: Callable[[], bool] | None = None,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -132,6 +133,7 @@ class VoiceManager:
         self._reported: set[str] = set()
         self._closed = False
         self._mouth = MouthGate(mouth_open_threshold, mouth_close_ms)
+        self._playback_allowed = playback_allowed or (lambda: True)
 
     @property
     def can_speak(self) -> bool:
@@ -293,6 +295,10 @@ class VoiceManager:
 
     async def _play_sentence(self, item: _ReadyAudio) -> None:
         if item.generation != self._generation:
+            return
+        if not self._playback_allowed():
+            logger.info("Frase descartada: la ventana activa cambió")
+            await self.cancel(reason="stale_window")
             return
         request_id = self._request_id or "voice"
         try:

@@ -466,6 +466,7 @@ Responsabilidades:
 4. OCR si puede aportar información.
 5. Análisis multimodal solo si el evento requiere interpretación visual.
 6. Enviar al sistema de conversación un resumen compacto, no una secuencia interminable de capturas.
+7. En cada turno con observación activa, refrescar la captura de la ventana en primer plano y el OCR, e inyectar proceso, título, texto y la ficha opcional de `config/contexts/`.
 
 ### Privacidad
 

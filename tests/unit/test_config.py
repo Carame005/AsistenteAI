@@ -91,5 +91,11 @@ def test_project_settings_file_loads() -> None:
     assert settings.llm.startup_wait_seconds == 120
     assert settings.llm.retry_interval_seconds == 1
     assert settings.perception.vision_retry_seconds == 300
+    assert settings.perception.capture_active_window is True
+    assert settings.perception.jit_capture is True
+    assert settings.perception.ocr_max_chars == 1200
+    assert settings.perception.observation_max_tokens == 128
+    assert settings.perception.contexts_dir == Path("config/contexts")
+    assert settings.perception.screen_observation_enabled is False
     assert settings.logging.trace_third_party is False
     assert settings.logging.event_trace is False

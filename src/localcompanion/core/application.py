@@ -224,6 +224,7 @@ class Application:
                 is_paused=self._is_paused,
                 mouth_open_threshold=self.settings.avatar.mouth_open_threshold,
                 mouth_close_ms=self.settings.avatar.mouth_close_ms,
+                playback_allowed=self.conversation.speech_allowed,
             )
             self.voice.start()
         except Exception:
@@ -285,28 +286,38 @@ class Application:
                     self.screen_watcher is not None and self.screen_watcher.still_allowed()
                 ),
             )
+            windows = self._window_reader or WindowReader()
             watcher = ScreenWatcher(
                 self.bus,
                 self._screen_capture or ScreenCapture(),
                 ChangeDetector(self.settings.perception.change_threshold),
                 analyzer,
-                self._window_reader or WindowReader(),
+                windows,
                 enabled=self.settings.perception.screen_observation_enabled,
                 excluded_applications=self.settings.perception.excluded_applications,
                 analyze_on_significant_change=self.settings.perception.analyze_on_significant_change,
                 save_screenshots=self.settings.perception.save_screenshots,
                 is_paused=self._is_paused,
                 force_analysis_seconds=self.settings.perception.force_analysis_seconds,
+                capture_active_window=self.settings.perception.capture_active_window,
+                contexts_dir=resource_path(str(self.settings.perception.contexts_dir)),
+                ocr_max_chars=self.settings.perception.ocr_max_chars,
+                jit_capture=self.settings.perception.jit_capture,
             )
             self.screen_watcher = watcher
-            self.conversation.set_screen_image(
-                ScreenImageProvider(
-                    analyzer,
-                    enabled=self.settings.perception.vision_enabled,
-                    max_side=self.settings.perception.vision_max_side,
-                    max_age_seconds=self.settings.perception.vision_max_age_seconds,
-                    still_allowed=watcher.still_allowed,
-                ).latest
+            provider = ScreenImageProvider(
+                analyzer,
+                enabled=self.settings.perception.vision_enabled,
+                max_side=self.settings.perception.vision_max_side,
+                max_age_seconds=self.settings.perception.vision_max_age_seconds,
+                still_allowed=watcher.still_allowed,
+            )
+            self.conversation.set_screen_image(provider.latest)
+            self.conversation.set_observation(
+                refresh_observation=watcher.refresh_for_turn,
+                window_reader=windows,
+                observation_enabled=watcher.still_allowed,
+                observation_max_tokens=self.settings.perception.observation_max_tokens,
             )
             self.scheduler.every(
                 "screen-watch",
@@ -489,6 +500,7 @@ class Application:
 _OWN_TASKS = {
     "event-bus",
     "conversation",
+    "conversation-stale",
     "emotion-decay",
     "emotion-talking",
     "voice-synth",

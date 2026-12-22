@@ -13,7 +13,7 @@ from localcompanion.core.events import ScreenAnalysisCompleted, ScreenAnalysisRe
 from localcompanion.core.logging_setup import private
 from localcompanion.core.state_manager import AppState, StateManager
 from localcompanion.perception.ocr.base import OcrEngine
-from localcompanion.perception.window_info import WindowInfo
+from localcompanion.perception.window_info import WindowInfo, executable_name
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,8 @@ class ScreenAnalyzer:
         self._summary_max_chars = summary_max_chars
         self._still_allowed = still_allowed
         self.last_summary = ""
+        self.last_ocr = ""
+        self.last_window: WindowInfo | None = None
         self.last_frame: np.ndarray | None = None
         self.last_frame_at: float | None = None
         self.multimodal_enabled = False
@@ -71,6 +73,8 @@ class ScreenAnalyzer:
             return None
         summary = _compact(window, text, self._summary_max_chars)
         self.last_summary = summary
+        self.last_ocr = " ".join(text.split())
+        self.last_window = window
         logger.debug("Resumen de pantalla texto=%s", private(summary))
         await self._bus.publish(
             ScreenAnalysisCompleted(
@@ -82,6 +86,27 @@ class ScreenAnalyzer:
         )
         await self._leave(entered)
         return summary
+
+    async def recognize(self, image: np.ndarray) -> str:
+        return await self._ocr.recognize(image)
+
+    def remember(
+        self,
+        image: np.ndarray,
+        window: WindowInfo,
+        text: str,
+        *,
+        ocr_limit: int,
+    ) -> str:
+        """Actualiza frame, OCR y resumen sin publicar eventos de análisis."""
+        self.store_frame(image)
+        excerpt = " ".join(text.split())
+        if len(excerpt) > ocr_limit:
+            excerpt = excerpt[: ocr_limit - 1].rstrip() + "…"
+        self.last_ocr = excerpt
+        self.last_window = window
+        self.last_summary = _compact(window, text, self._summary_max_chars)
+        return self.last_summary
 
     def clear_frame(self) -> None:
         self.last_frame = None
@@ -97,10 +122,11 @@ def _compact(window: WindowInfo, text: str, limit: int) -> str:
     if len(excerpt) > limit:
         excerpt = excerpt[: limit - 1].rstrip() + "…"
     parts = []
-    if window.executable:
-        parts.append(f"Aplicación: {window.executable}")
+    name = executable_name(window)
+    if name:
+        parts.append(f"Aplicación activa: {name}")
     if window.title:
-        parts.append(f"Ventana: {window.title}")
+        parts.append(f"Título: {window.title}")
     if excerpt:
         parts.append(f"Texto: {excerpt}")
     return " | ".join(parts) if parts else "Sin texto visible"

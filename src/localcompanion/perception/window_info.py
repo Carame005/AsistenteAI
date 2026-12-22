@@ -6,12 +6,14 @@ import ctypes
 import logging
 import os
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_DWMWA_EXTENDED_FRAME_BOUNDS = 9
+_MIN_WINDOW_SIDE = 80
 
 Rect = tuple[int, int, int, int]
 
@@ -21,10 +23,23 @@ class WindowInfo:
     title: str
     executable: str
     pid: int = 0
+    hwnd: int = field(default=0, compare=False)
+    rect: Rect | None = field(default=None, compare=False)
+
+
+def executable_name(window: WindowInfo) -> str:
+    """Nombre del ejecutable, sin la ruta."""
+    name = Path(window.executable).name.strip()
+    return name or window.executable.strip()
+
+
+def process_stem(executable: str) -> str:
+    """Nombre de archivo sin extensión, en minúsculas."""
+    return Path(executable).stem.strip().lower()
 
 
 class WindowReader:
-    """Lee título y ejecutable. Si falla, devuelve datos vacíos."""
+    """Lee título, ejecutable y rectángulo. Si falla, devuelve datos vacíos."""
 
     def read(self) -> WindowInfo:
         try:
@@ -41,6 +56,16 @@ def is_excluded(window: WindowInfo, excluded: list[str]) -> bool:
     executable = Path(window.executable).name.lower()
     title = window.title.lower()
     return executable in names or any(name in title for name in names)
+
+
+def usable_rect(rect: Rect | None, *, min_side: int = _MIN_WINDOW_SIDE) -> Rect | None:
+    """Descarta rectángulos vacíos o demasiado pequeños para una captura útil."""
+    if rect is None:
+        return None
+    left, top, right, bottom = rect
+    if right - left < min_side or bottom - top < min_side:
+        return None
+    return rect
 
 
 def own_window_rects() -> list[Rect]:
@@ -72,6 +97,30 @@ def own_window_rects() -> list[Rect]:
     return rects
 
 
+def _window_rect(hwnd: int) -> Rect | None:
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(hwnd):
+        return None
+    rect = wintypes.RECT()
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        result = dwmapi.DwmGetWindowAttribute(
+            wintypes.HWND(hwnd),
+            _DWMWA_EXTENDED_FRAME_BOUNDS,
+            ctypes.byref(rect),
+            ctypes.sizeof(rect),
+        )
+        if result == 0 and rect.right > rect.left and rect.bottom > rect.top:
+            return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+    except Exception:
+        logger.debug("No se pudo leer el marco extendido de la ventana", exc_info=True)
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return None
+    if rect.right <= rect.left or rect.bottom <= rect.top:
+        return None
+    return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+
+
 def _read_foreground() -> WindowInfo:
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
@@ -93,4 +142,10 @@ def _read_foreground() -> WindowInfo:
                 executable = path_buffer.value
         finally:
             kernel32.CloseHandle(handle)
-    return WindowInfo(title=buffer.value, executable=executable, pid=int(pid.value))
+    return WindowInfo(
+        title=buffer.value,
+        executable=executable,
+        pid=int(pid.value),
+        hwnd=int(hwnd),
+        rect=_window_rect(int(hwnd)),
+    )

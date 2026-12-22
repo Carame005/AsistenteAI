@@ -41,8 +41,10 @@ class FakeCapture(ScreenCapture):
         self.frames = frames
         self.calls = 0
         self.origin = (0, 0)
+        self.last_region = None
 
-    def capture(self) -> np.ndarray:
+    def capture(self, region=None) -> np.ndarray:
+        self.last_region = region
         frame = self.frames[min(self.calls, len(self.frames) - 1)]
         self.calls += 1
         return frame
@@ -326,6 +328,43 @@ async def test_periodic_analysis_runs_when_the_change_is_minor() -> None:
         await bus._queue.join()
         assert ocr.calls == 2
         assert reasons[-1] == "periodic"
+    finally:
+        await bus.close()
+
+
+async def test_active_window_rect_is_passed_to_capture() -> None:
+    window = WindowInfo("Hades", "C:/Games/Hades.exe", pid=8, rect=(20, 30, 420, 330))
+    bus, _state, watcher, capture, ocr, analyzer = await _watcher(window=window)
+    try:
+        await watcher.tick()
+        assert capture.last_region == (20, 30, 420, 330)
+        snapshot = await watcher.refresh_for_turn()
+        assert snapshot is not None
+        assert snapshot.application == "Hades.exe"
+        assert snapshot.title == "Hades"
+        assert "hola pantalla" in snapshot.ocr_text
+        assert ocr.calls == 2
+        assert analyzer.last_frame is not None
+        assert capture.calls == 2
+    finally:
+        await bus.close()
+
+
+async def test_jit_refresh_does_not_publish_analysis() -> None:
+    bus, _state, watcher, _capture, ocr, _analyzer = await _watcher()
+    published: list[str] = []
+
+    async def on_summary(event: BaseEvent) -> None:
+        published.append("yes")
+
+    bus.subscribe(EventType.SCREEN_ANALYSIS_COMPLETED, on_summary)
+    try:
+        snapshot = await watcher.refresh_for_turn()
+        await bus._queue.join()
+        assert snapshot is not None
+        assert ocr.calls == 1
+        assert published == []
+        assert "Aplicación activa: editor.exe" in snapshot.summary
     finally:
         await bus.close()
 
