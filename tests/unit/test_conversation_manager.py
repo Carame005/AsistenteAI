@@ -460,6 +460,7 @@ def test_spontaneous_instruction_is_concrete_and_avoids_repeats() -> None:
     assert "Veo que" in comment
     assert "No nombres el juego ni la aplicación." in comment
     assert "No uses emojis." in comment
+    assert "Puedes ser grosera. No sermonees ni des consejos." in comment
     assert "solo de apoyo" in comment
     assert "Ese enemigo no me gusta" in comment
     assert "No empieces como estos comentarios: Ese enemigo." in comment
@@ -472,6 +473,7 @@ def test_spontaneous_instruction_is_concrete_and_avoids_repeats() -> None:
     silence = _spontaneous_instruction("CONVERSATION", "", ())
     assert "Llevas un rato en silencio" in silence
     assert "Saca un tema nuevo" in silence
+    assert "Puedes ser grosera. No sermonees ni des consejos." in silence
 
 
 async def test_spontaneous_comment_is_remembered_for_the_next_one() -> None:

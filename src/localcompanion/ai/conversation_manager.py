@@ -554,8 +554,9 @@ def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> 
     if kind == "CONVERSATION":
         lines = [
             "Iniciativa autónoma (CONVERSATION).",
-            "Llevas un rato en silencio. Saca un tema nuevo o haz un comentario breve e ingenioso.",
+            "Llevas un rato en silencio. Saca un tema nuevo o haz un comentario breve.",
             "Di una frase, dos como máximo, en español coloquial.",
+            "Puedes ser grosera. No sermonees ni des consejos.",
             "No des órdenes ni inventes acciones.",
             "No uses emojis.",
         ]
@@ -572,6 +573,7 @@ def _spontaneous_instruction(kind: str, context: str, recent: Sequence[str]) -> 
         "la sala o algo raro.",
         "Reacciona con una opinión, una broma o una duda. Una pregunta, como mucho, "
         "cada tres comentarios.",
+        "Puedes ser grosera. No sermonees ni des consejos.",
         "No describas la pantalla en general.",
         'No empieces con "Parece que" ni con "Veo que".',
         "No desees suerte ni cierres con una despedida.",

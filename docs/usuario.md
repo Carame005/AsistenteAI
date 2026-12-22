@@ -42,7 +42,7 @@ La primera vez aparece un asistente. Puedes omitir cualquier paso:
 
 Cada mensaje del chat lleva la hora local entre corchetes, con el mismo reloj que el log. Así puedes comparar cuándo respondiste y cuándo contestó Airi.
 
-Airi habla en un tono coloquial, de colega. El carácter está en `config/AIRI_SYSTEM_PROMPT.MD`.
+Airi habla en un tono coloquial, directo y sin suavizar. Puede ser sarcástica y grosera. El carácter está en `config/AIRI_SYSTEM_PROMPT.MD`.
 
 ## Privacidad
 
@@ -70,7 +70,7 @@ Para ver el avatar encima de un juego, pon el juego en ventana sin bordes. La pa
 
 ## Iniciativa
 
-«Iniciativa» permite comentarios breves cuando la pantalla cambia de forma relevante. Si el texto casi no cambia, también puede comentar cuando han pasado `behavior.periodic_comment_seconds` (60 por defecto; 0 lo desactiva). Tras `behavior.idle_initiative_seconds` de silencio (25 por defecto; 0 lo desactiva) puede comentar lo que hay en pantalla o, si la observación está apagada, sacar un tema. Si no respondes, el selector «Sin respuesta» decide el ritmo: «espaciar» deja los dos primeros comentarios cada 25 s y luego los separa cada vez más, hasta 5 minutos; «ritmo fijo» mantiene el intervalo. Un cambio de aplicación o un mensaje tuyo vuelven al ritmo normal. La elección se guarda. Los comentarios de pantalla solo salen con la observación activa. En todos los casos la aplicación tiene que estar en reposo y no acabas de escribir, hablar o enviar un mensaje. Hay una pausa mínima entre comentarios de pantalla (`behavior.global_cooldown_seconds`, 60), otra para no repetir la misma reacción (`behavior.event_cooldown_seconds`, 60) y un máximo por hora (`behavior.max_spontaneous_actions_per_hour`, 40). Esos valores están en `config/settings.yaml`. Un mensaje tuyo cancela el comentario en curso.
+«Iniciativa» permite comentarios breves cuando la pantalla cambia de forma relevante. Si el texto casi no cambia, también puede comentar cuando han pasado `behavior.periodic_comment_seconds` (60 por defecto; 0 lo desactiva). Tras `behavior.idle_initiative_seconds` de silencio (25 por defecto; 0 lo desactiva) puede comentar lo que hay en pantalla o, si la observación está apagada, sacar un tema. Si no respondes, el selector «Sin respuesta» decide el ritmo: «espaciar» deja los dos primeros comentarios cada 25 s y luego los separa cada vez más, hasta 5 minutos; «ritmo fijo» mantiene el intervalo. Un cambio de aplicación o un mensaje tuyo vuelven al ritmo normal. La elección se guarda. Los comentarios de pantalla solo salen con la observación activa. En todos los casos la aplicación tiene que estar en reposo y no acabas de escribir, hablar o enviar un mensaje. Hay una pausa mínima entre comentarios de pantalla (`behavior.global_cooldown_seconds`, 60) y otra para no repetir la misma reacción (`behavior.event_cooldown_seconds`, 60). El máximo por hora (`behavior.max_spontaneous_actions_per_hour`) viene en 0, que significa sin tope; un número positivo lo activa. Esos valores están en `config/settings.yaml`. Un mensaje tuyo cancela el comentario en curso.
 
 ## Memoria
 

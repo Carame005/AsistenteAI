@@ -109,7 +109,7 @@ class MemorySettings(_Section):
 class BehaviorSettings(_Section):
     autonomous_actions_enabled: bool = False
     global_cooldown_seconds: float = Field(default=60, ge=0)
-    max_spontaneous_actions_per_hour: int = Field(default=40, ge=0)
+    max_spontaneous_actions_per_hour: int = Field(default=0, ge=0)
     event_cooldown_seconds: float = Field(default=60, ge=0)
     user_activity_grace_seconds: float = Field(default=20, ge=0)
     min_summary_change: float = Field(default=0.3, ge=0, le=1)

@@ -76,7 +76,7 @@ memory:
 behavior:
   autonomous_actions_enabled: false
   global_cooldown_seconds: 60
-  max_spontaneous_actions_per_hour: 40
+  max_spontaneous_actions_per_hour: 0
   event_cooldown_seconds: 60
   user_activity_grace_seconds: 20
   min_summary_change: 0.3

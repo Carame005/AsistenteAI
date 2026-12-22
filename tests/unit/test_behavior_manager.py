@@ -183,6 +183,27 @@ async def test_hourly_limit() -> None:
         await bus.close()
 
 
+async def test_hourly_limit_zero_does_not_block() -> None:
+    settings = BehaviorSettings(
+        global_cooldown_seconds=0,
+        event_cooldown_seconds=0,
+        user_activity_grace_seconds=0,
+        min_summary_change=0.1,
+        max_spontaneous_actions_per_hour=0,
+        idle_initiative_seconds=0,
+    )
+    bus, _state, manager, conversation, clock, _approved, rejected = await _ready(settings=settings)
+    try:
+        for index in range(4):
+            await _screen(bus, f"texto completamente distinto numero {index} alpha beta")
+            clock.advance(1)
+        assert len(conversation.calls) == 4
+        assert all(item.reason != "limite_horario" for item in rejected)
+    finally:
+        manager.close()
+        await bus.close()
+
+
 async def test_user_activity_and_non_idle_block() -> None:
     settings = BehaviorSettings(
         global_cooldown_seconds=0,

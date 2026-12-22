@@ -371,7 +371,8 @@ class BehaviorManager:
             if last_event is not None and now - last_event < self._settings.event_cooldown_seconds:
                 return "cooldown_evento"
         self._prune(now)
-        if len(self._approved_at) >= self._settings.max_spontaneous_actions_per_hour:
+        hourly_limit = self._settings.max_spontaneous_actions_per_hour
+        if hourly_limit > 0 and len(self._approved_at) >= hourly_limit:
             return "limite_horario"
         return None
 
