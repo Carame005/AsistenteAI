@@ -42,7 +42,7 @@ La primera vez aparece un asistente. Puedes omitir cualquier paso:
 
 Cada mensaje del chat lleva la hora local entre corchetes, con el mismo reloj que el log. Así puedes comparar cuándo respondiste y cuándo contestó Airi.
 
-Airi habla en un tono coloquial, directo y sin suavizar. Puede ser sarcástica y grosera. El carácter está en `config/AIRI_SYSTEM_PROMPT.MD`.
+Airi habla en un tono coloquial y juguetón. Puede ser sarcástica, y también curiosa o contenta con lo que ve. No insulta ni se queja de todo. El carácter está en `config/AIRI_SYSTEM_PROMPT.MD`.
 
 ## Privacidad
 
