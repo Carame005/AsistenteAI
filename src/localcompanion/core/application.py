@@ -39,7 +39,7 @@ from localcompanion.perception.perception_state import (
 from localcompanion.perception.screen_analyzer import ScreenAnalyzer
 from localcompanion.perception.screen_capture import ScreenCapture
 from localcompanion.perception.screen_image import ScreenImageProvider
-from localcompanion.perception.screen_watcher import ScreenWatcher
+from localcompanion.perception.screen_watcher import CurrentWindowReader, ScreenWatcher
 from localcompanion.perception.window_info import WindowReader
 from localcompanion.personality.emotion_manager import EmotionManager
 from localcompanion.personality.personality_engine import load_prompt_fragments
@@ -315,7 +315,7 @@ class Application:
             self.conversation.set_screen_image(provider.latest)
             self.conversation.set_observation(
                 refresh_observation=watcher.refresh_for_turn,
-                window_reader=windows,
+                window_reader=CurrentWindowReader(watcher),
                 observation_enabled=watcher.still_allowed,
                 observation_max_tokens=self.settings.perception.observation_max_tokens,
             )

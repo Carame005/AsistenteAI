@@ -36,6 +36,10 @@ def test_chat_and_fullscreen_classification() -> None:
     assert classify_kind(game, monitor_rect=monitor) == "game"
     editor = WindowInfo("Notas", "C:/Apps/editor.exe", pid=5, rect=(100, 100, 700, 500))
     assert classify_kind(editor, monitor_rect=monitor) == "other"
+    opera = WindowInfo("YouTube", "C:/Apps/opera.exe", pid=6, rect=(0, 0, 1920, 1080))
+    desktop = WindowInfo("Escritorio", "C:/Windows/explorer.exe", pid=7, rect=(0, 0, 1920, 1080))
+    assert classify_kind(opera, monitor_rect=monitor) == "other"
+    assert classify_kind(desktop, monitor_rect=monitor) == "other"
 
 
 def test_context_sheet_overrides_kind_and_stays_in_folder(tmp_path: Path) -> None:

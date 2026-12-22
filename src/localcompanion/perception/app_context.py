@@ -24,6 +24,37 @@ CHAT_PROCESSES = frozenset(
         "messenger",
     }
 )
+# Navegadores, escritorio y herramientas de escritorio no son juegos aunque ocupen la pantalla.
+NOT_GAME_PROCESSES = frozenset(
+    {
+        "explorer",
+        "opera",
+        "opera_gx",
+        "chrome",
+        "msedge",
+        "firefox",
+        "brave",
+        "vivaldi",
+        "chromium",
+        "windowsterminal",
+        "cmd",
+        "powershell",
+        "pwsh",
+        "code",
+        "cursor",
+        "devenv",
+        "notepad",
+        "notepad++",
+        "spotify",
+        "vlc",
+        "wmplayer",
+        "applicationframehost",
+        "systemsettings",
+        "searchhost",
+        "shellexperiencehost",
+        "textinputhost",
+    }
+)
 _KIND_LINE = re.compile(r"^kind:\s*(game|chat|other)\s*$", re.IGNORECASE)
 _SAFE_STEM = re.compile(r"^[a-z0-9._-]+$")
 _MAX_CONTEXT_CHARS = 6000
@@ -89,6 +120,8 @@ def classify_kind(
     stem = process_stem(window.executable)
     if stem in CHAT_PROCESSES:
         return "chat"
+    if stem in NOT_GAME_PROCESSES:
+        return "other"
     if _looks_fullscreen(window.rect, monitor_rect):
         return "game"
     return "other"

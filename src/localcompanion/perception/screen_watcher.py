@@ -32,6 +32,16 @@ logger = logging.getLogger(__name__)
 SCREENSHOT_DIR = Path("data/screenshots")
 
 
+class CurrentWindowReader(WindowReader):
+    """Lee la última aplicación externa si el chat de LocalCompanion está delante."""
+
+    def __init__(self, watcher: ScreenWatcher) -> None:
+        self._watcher = watcher
+
+    def read(self) -> WindowInfo:
+        return self._watcher.current_window()
+
+
 class ScreenWatcher:
     """Captura solo si la observación está activa y la aplicación no está excluida."""
 

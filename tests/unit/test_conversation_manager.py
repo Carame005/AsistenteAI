@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 
 from fakes import FakeLLMClient, unavailable
 from localcompanion.ai.context_builder import SPONTANEOUS_MARK
@@ -670,6 +671,59 @@ async def test_spontaneous_comment_is_dropped_when_window_changes() -> None:
             await done.wait()
         assert completed[0].cancelled is True
         assert manager.context.messages == ()
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_spontaneous_comment_keeps_going_when_chat_is_focused() -> None:
+    snapshot = ObservationSnapshot(
+        application="opera.exe",
+        title="YouTube",
+        executable="C:/Apps/opera.exe",
+        pid=10,
+        ocr_text="video",
+        summary="Aplicación activa: opera.exe | Título: YouTube | Texto: video",
+        context=AppContext(
+            process="opera.exe",
+            kind="other",
+            sheet="",
+            attention="Céntrate en el contenido principal.",
+        ),
+        captured_at=1.0,
+    )
+
+    class ChatWindows(WindowReader):
+        def read(self) -> WindowInfo:
+            return WindowInfo("LocalCompanion", "python.exe", pid=os.getpid())
+
+    async def refresh() -> ObservationSnapshot:
+        return snapshot
+
+    client = FakeLLMClient(["[happy] Ese vídeo está fuerte"])
+    bus, _state, manager = await _ready(client)
+    manager.set_observation(
+        refresh_observation=refresh,
+        window_reader=ChatWindows(),
+        observation_enabled=lambda: True,
+        observation_max_tokens=64,
+    )
+    completed: list[AIResponseCompleted] = []
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        assert isinstance(event, AIResponseCompleted)
+        completed.append(event)
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "sala")
+        async with asyncio.timeout(2):
+            await done.wait()
+        assert completed[0].cancelled is False
+        assert completed[0].text == "Ese vídeo está fuerte"
+        assert manager.context.messages[-1].content == "Ese vídeo está fuerte"
     finally:
         await manager.close()
         await bus.close()

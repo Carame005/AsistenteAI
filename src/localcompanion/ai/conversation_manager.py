@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import time
 from collections import deque
@@ -133,6 +134,8 @@ class ConversationManager:
         if guarded is None or self._window_reader is None:
             return True
         current = self._window_reader.read()
+        if current.pid and current.pid == os.getpid():
+            return True
         if current.pid and guarded.pid and current.pid == guarded.pid:
             return True
         return not window_changed_drastically(guarded, current)
