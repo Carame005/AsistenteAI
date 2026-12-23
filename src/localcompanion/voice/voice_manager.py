@@ -184,7 +184,7 @@ class VoiceManager:
         logger.debug("TTS cancelado reason=%s", reason)
 
     async def _on_started(self, event: BaseEvent) -> None:
-        if not isinstance(event, AIResponseStarted):
+        if not isinstance(event, AIResponseStarted) or event.platform != "desktop":
             return
         self._llm_active = True
         if self._speaking or not self._text_queue.empty() or not self._audio_queue.empty():
@@ -195,7 +195,11 @@ class VoiceManager:
         self._queued = False
 
     async def _on_delta(self, event: BaseEvent) -> None:
-        if not isinstance(event, AIResponseDelta) or not self.can_speak:
+        if (
+            not isinstance(event, AIResponseDelta)
+            or event.platform != "desktop"
+            or not self.can_speak
+        ):
             return
         if self._is_paused():
             return
@@ -205,7 +209,7 @@ class VoiceManager:
             self._enqueue(_SpokenSentence(sentence, self._emotion))
 
     async def _on_completed(self, event: BaseEvent) -> None:
-        if not isinstance(event, AIResponseCompleted):
+        if not isinstance(event, AIResponseCompleted) or event.platform != "desktop":
             return
         self._llm_active = False
         if event.cancelled or not self.can_speak or self._is_paused():

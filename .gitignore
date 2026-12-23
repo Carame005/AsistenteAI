@@ -17,6 +17,14 @@ logs/
 # Datos privados y modelos de voz (se conservan las carpetas vacías)
 data/*
 !data/.gitkeep
+
+# Secretos de Discord y cuentas vinculadas. data/* ya cubre la carpeta;
+# estas rutas quedan nombradas para que no se versionen si cambia esa regla.
+data/discord_bot_token.txt
+data/discord_client_id.txt
+data/discord_client_secret.txt
+data/users.json
+data/discord_channels.json
 voices/*
 !voices/.gitkeep
 

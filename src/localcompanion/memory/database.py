@@ -9,7 +9,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 BACKUP_KEEP = 5
 
 _MIGRATIONS: dict[int, str] = {
@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     value TEXT NOT NULL
 );
 """,
+    2: "",
 }
 
 
@@ -93,11 +94,52 @@ class Database:
 
     def _migrate(self, current: int) -> None:
         for version in range(current + 1, SCHEMA_VERSION + 1):
-            script = _MIGRATIONS[version]
             logger.info("Migrando memoria de %s a %s", version - 1, version)
-            self._connection.executescript(script)
+            if version == 2:
+                self._add_memory_category()
+            elif version == 3:
+                self._add_user_scope()
+            else:
+                self._connection.executescript(_MIGRATIONS[version])
             self._connection.execute(f"PRAGMA user_version = {version}")
             self._connection.commit()
+
+    def _add_memory_category(self) -> None:
+        columns = {
+            str(row[1])
+            for row in self._connection.execute("PRAGMA table_info(memories)").fetchall()
+        }
+        if "category" not in columns:
+            self._connection.execute(
+                "ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT 'contexto'"
+            )
+
+    def _add_user_scope(self) -> None:
+        self._add_column("memories", "user_id", "TEXT NOT NULL DEFAULT 'user_carlos'")
+        self._add_column("messages", "user_id", "TEXT NOT NULL DEFAULT 'user_carlos'")
+        self._add_column("messages", "platform", "TEXT NOT NULL DEFAULT 'desktop'")
+        self._connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS memory_consents (
+                user_id TEXT PRIMARY KEY,
+                granted INTEGER NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS user_profiles (
+                user_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT ''
+            );
+            """
+        )
+
+    def _add_column(self, table: str, column: str, definition: str) -> None:
+        columns = {
+            str(row[1])
+            for row in self._connection.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in columns:
+            self._connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def _rotate(self) -> None:
         copies = sorted(self.backup_dir.glob("localcompanion-*.sqlite3"))

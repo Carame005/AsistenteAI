@@ -35,7 +35,7 @@ class QtBridge(QObject):
     state_changed = Signal(str)
     llm_status_changed = Signal(bool, str)
     error_occurred = Signal(str)
-    avatar_expression_changed = Signal(str, bool)
+    avatar_expression_changed = Signal(str, bool, bool, bool)
     speech_transcribed = Signal(str)
 
     def __init__(self, bus: EventBus) -> None:
@@ -58,21 +58,32 @@ class QtBridge(QObject):
         asyncio.create_task(self._publish_user(text), name="ui-user-message")
 
     async def _publish_user(self, text: str) -> None:
-        await self._bus.publish(UserMessage(source="ui", text=text))
+        await self._bus.publish(
+            UserMessage(
+                source="ui",
+                text=text,
+                platform="desktop",
+                user_id="local",
+                channel_id="desktop",
+                message_type="text",
+            )
+        )
 
     async def _on_user_message(self, event: BaseEvent) -> None:
-        if isinstance(event, UserMessage):
+        if isinstance(event, UserMessage) and event.platform == "desktop":
             self.user_message_shown.emit(event.text)
 
     async def _on_started(self, event: BaseEvent) -> None:
+        if getattr(event, "platform", "desktop") != "desktop":
+            return
         self.response_started.emit()
 
     async def _on_delta(self, event: BaseEvent) -> None:
-        if isinstance(event, AIResponseDelta) and event.text:
+        if isinstance(event, AIResponseDelta) and event.text and event.platform == "desktop":
             self.response_delta.emit(event.text)
 
     async def _on_completed(self, event: BaseEvent) -> None:
-        if isinstance(event, AIResponseCompleted):
+        if isinstance(event, AIResponseCompleted) and event.platform == "desktop":
             self.response_finished.emit(event.text, event.cancelled)
 
     async def _on_state(self, event: BaseEvent) -> None:
@@ -89,7 +100,12 @@ class QtBridge(QObject):
 
     async def _on_avatar(self, event: BaseEvent) -> None:
         if isinstance(event, AvatarExpressionChanged):
-            self.avatar_expression_changed.emit(event.emotion, event.talking)
+            self.avatar_expression_changed.emit(
+                event.emotion,
+                event.talking,
+                event.mouth,
+                event.speaking,
+            )
 
     async def _on_speech(self, event: BaseEvent) -> None:
         if isinstance(event, UserSpeechTranscribed):

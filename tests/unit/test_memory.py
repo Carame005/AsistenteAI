@@ -32,7 +32,7 @@ def test_irrelevant_memories_are_not_recalled(tmp_path: Path) -> None:
     memory.add_memory("El proyecto usa SQLite")
     recalled = memory.relevant("qué motor de base de datos usa el proyecto")
     memory.close()
-    assert recalled == ["[hecho] El proyecto usa SQLite"]
+    assert recalled == ["[contexto/hecho] El proyecto usa SQLite"]
 
 
 def test_correct_and_delete_memory(tmp_path: Path) -> None:
@@ -71,3 +71,42 @@ def test_restart_restores_only_recent_window(tmp_path: Path) -> None:
     reopened = _manager(path, limit=2)
     assert reopened.recent_messages() == [("assistant", "dos"), ("user", "tres")]
     reopened.close()
+
+
+def test_explicit_remember_is_stored_without_auto_extract(tmp_path: Path) -> None:
+    memory = _manager(tmp_path / "memory.sqlite3")
+    saved = memory.consider_turn("Recuerda que estoy trabajando en FitAI")
+    memory.close()
+    assert saved is not None
+    assert saved.category == "proyecto"
+    assert "FitAI" in saved.content
+
+
+def test_casual_opinion_is_not_stored(tmp_path: Path) -> None:
+    memory = _manager(tmp_path / "memory.sqlite3")
+    memory.set_auto_extract(True)
+    saved = memory.consider_turn("Hoy me gusta este jefe, está difícil")
+    listed = memory.list_memories()
+    memory.close()
+    assert saved is None
+    assert listed == []
+
+
+def test_auto_extract_requires_consent_and_updates_duplicate(tmp_path: Path) -> None:
+    path = tmp_path / "memory.sqlite3"
+    memory = _manager(path)
+    assert memory.consider_turn("Estoy trabajando en un juego de plataformas") is None
+    memory.set_auto_extract(True)
+    first = memory.consider_turn("Estoy trabajando en un juego de plataformas")
+    second = memory.consider_turn("Estoy trabajando en un juego de plataformas 2D")
+    listed = memory.list_memories()
+    memory.close()
+    assert first is not None
+    assert second is not None
+    assert len(listed) == 1
+    assert listed[0].content == "un juego de plataformas 2D"
+
+    reopened = _manager(path)
+    texts = [record.content for record in reopened.list_memories()]
+    reopened.close()
+    assert texts == ["un juego de plataformas 2D"]

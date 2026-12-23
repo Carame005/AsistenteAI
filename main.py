@@ -12,16 +12,25 @@ from collections.abc import Callable, Coroutine
 import qasync
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
+from localcompanion.ai.llm_server import ModelSwitchError, port_from_base_url, restart_server
+from localcompanion.ai.model_choice import (
+    MODEL_OPTIONS,
+    installed_quants,
+    model_path,
+    preferred_quant,
+    save_choice,
+)
 from localcompanion.avatar.avatar_window import AvatarWindow
 from localcompanion.avatar.expression_manager import ExpressionManager
 from localcompanion.behavior.behavior_state import load_behavior_state, save_behavior_state
 from localcompanion.core.application import Application
-from localcompanion.core.launch_session import load_launch_session
+from localcompanion.core.launch_session import SESSION_PATH, load_launch_session
 from localcompanion.core.paths import prepare_runtime, writable_root
 from localcompanion.perception.perception_state import (
     load_perception_state,
     save_perception_state,
 )
+from localcompanion.ui.discord_dialog import DiscordDialog
 from localcompanion.ui.first_run_dialog import show_first_run
 from localcompanion.ui.main_window import ChatWindow
 from localcompanion.ui.memory_dialog import MemoryDialog
@@ -197,6 +206,10 @@ async def _run(qt_app: QApplication) -> None:
         if companion.memory is not None:
             MemoryDialog(companion.memory, window).exec()
 
+    def open_discord() -> None:
+        if companion.identity is not None:
+            DiscordDialog(companion.identity, window).exec()
+
     def initiative_toggle(enabled: bool) -> None:
         if companion.behavior is None:
             return
@@ -214,6 +227,77 @@ async def _run(qt_app: QApplication) -> None:
     def typing() -> None:
         if companion.behavior is not None:
             companion.behavior.note_user_activity()
+
+    model_root = writable_root()
+    current_quant = preferred_quant(model_root)
+
+    def refresh_models(selected: str | None) -> None:
+        installed = set(installed_quants(model_root))
+        window.set_model_options(
+            [(option.quant, option.label, option.quant in installed) for option in MODEL_OPTIONS],
+            selected,
+        )
+
+    async def switch_model(quant: str) -> None:
+        nonlocal current_quant
+        if quant == current_quant:
+            return
+        path = model_path(model_root, quant)
+        if path is None or not path.is_file():
+            window.select_model(current_quant or "")
+            window.history.append("Ese modelo no está descargado.")
+            return
+        label = next(option.label for option in MODEL_OPTIONS if option.quant == quant)
+        answer = QMessageBox.question(
+            window,
+            "Cambiar modelo",
+            f"Se reiniciará el servidor con {label}. La respuesta en curso se corta.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            window.select_model(current_quant or "")
+            return
+        window.set_model_busy(True)
+        window.llm_label.setText("LLM: cambiando de modelo")
+        try:
+            if companion.voice is not None:
+                await companion.voice.cancel(reason="model_switch")
+            await conversation.cancel()
+            settings = companion.settings
+            if settings is None:
+                raise ModelSwitchError("La configuración no está cargada.")
+            await asyncio.to_thread(
+                restart_server,
+                model_root,
+                path,
+                port=port_from_base_url(settings.llm.base_url),
+                api_key_env=settings.llm.api_key_env,
+                session_path=model_root / SESSION_PATH,
+            )
+            save_choice(quant, model_root / "data" / "model_choice.json")
+            current_quant = quant
+            deadline = asyncio.get_running_loop().time() + settings.llm.startup_wait_seconds
+            while asyncio.get_running_loop().time() < deadline:
+                await conversation.check_health()
+                if conversation.llm_available:
+                    break
+                await asyncio.sleep(settings.llm.retry_interval_seconds)
+            else:
+                window.history.append(
+                    "El modelo se está cargando. El primer mensaje esperará a que responda."
+                )
+        except ModelSwitchError as exc:
+            window.select_model(current_quant or "")
+            window.history.append(str(exc))
+            logger.warning("No se pudo cambiar el modelo: %s", exc)
+        except Exception:
+            window.select_model(current_quant or "")
+            window.history.append("No se pudo cambiar el modelo.")
+            logger.exception("Fallo al cambiar el modelo")
+        finally:
+            window.set_model_busy(False)
+
+    def model_changed(quant: str) -> None:
+        tasks.spawn(switch_model, quant)
 
     def shutdown_all() -> None:
         answer = QMessageBox.question(
@@ -259,11 +343,14 @@ async def _run(qt_app: QApplication) -> None:
         on_observation_toggle=observe_toggle,
         on_observation_settings=open_observation,
         on_memory=open_memory,
+        on_discord=open_discord if companion.identity is not None else None,
         on_initiative_toggle=initiative_toggle,
         on_unanswered_mode=unanswered_mode,
         on_typing=typing,
         on_shutdown_all=shutdown_all,
+        on_model_change=model_changed,
     )
+    refresh_models(current_quant)
     if companion.settings is not None and not companion.settings.stt.review_before_send:
         bridge.speech_transcribed.disconnect(window.show_transcript)
     if companion.voice is not None:

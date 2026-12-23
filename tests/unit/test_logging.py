@@ -62,6 +62,7 @@ def test_third_party_and_event_trace_levels(log_settings: LoggingSettings) -> No
         assert logging.getLogger("httpcore").level == logging.WARNING
         assert logging.getLogger("httpcore2").level == logging.WARNING
         assert logging.getLogger("httpx").level == logging.WARNING
+        assert logging.getLogger("discord").level == logging.WARNING
         assert logging.getLogger("localcompanion.core.event_bus.trace").level == logging.INFO
     finally:
         shutdown_logging()
@@ -72,3 +73,17 @@ def test_third_party_and_event_trace_levels(log_settings: LoggingSettings) -> No
         assert logging.getLogger("localcompanion.core.event_bus.trace").level == logging.DEBUG
     finally:
         shutdown_logging()
+
+
+def test_discord_log_is_written_apart(log_settings: LoggingSettings) -> None:
+    setup_logging(log_settings)
+    try:
+        logging.getLogger("localcompanion.discord").info("evento de discord")
+        for handler in logging.getLogger("localcompanion.discord").handlers:
+            handler.flush()
+        discord_log = log_settings.file_path.parent / "discord" / "discord.log"
+        text = discord_log.read_text(encoding="utf-8")
+    finally:
+        shutdown_logging()
+    assert "evento de discord" in text
+    assert "Log de Discord iniciado" in text

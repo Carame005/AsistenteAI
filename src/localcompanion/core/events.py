@@ -72,13 +72,24 @@ class ErrorOccurred(BaseEvent):
 
 
 class UserMessage(BaseEvent):
+    """Mensaje de cualquier plataforma. El escritorio usa los valores por defecto."""
+
     type: Literal[EventType.USER_MESSAGE] = EventType.USER_MESSAGE
     text: str
+    platform: str = "desktop"
+    user_id: str = "local"
+    channel_id: str = "desktop"
+    message_type: Literal["text", "voice"] = "text"
+    audience: Literal["private", "public"] = "private"
+    display_name: str = ""
 
 
 class AIResponseStarted(BaseEvent):
     type: Literal[EventType.AI_RESPONSE_STARTED] = EventType.AI_RESPONSE_STARTED
     request_id: str
+    platform: str = "desktop"
+    user_id: str = "local"
+    channel_id: str = "desktop"
 
 
 class AIResponseDelta(BaseEvent):
@@ -86,6 +97,9 @@ class AIResponseDelta(BaseEvent):
     request_id: str
     text: str
     emotion: str | None = None
+    platform: str = "desktop"
+    user_id: str = "local"
+    channel_id: str = "desktop"
 
 
 class AIResponseCompleted(BaseEvent):
@@ -95,6 +109,9 @@ class AIResponseCompleted(BaseEvent):
     finish_reason: str | None = None
     cancelled: bool = False
     emotion: str | None = None
+    platform: str = "desktop"
+    user_id: str = "local"
+    channel_id: str = "desktop"
 
 
 class LLMStatusChanged(BaseEvent):
@@ -107,6 +124,8 @@ class AvatarExpressionChanged(BaseEvent):
     type: Literal[EventType.AVATAR_EXPRESSION_CHANGED] = EventType.AVATAR_EXPRESSION_CHANGED
     emotion: str
     talking: bool
+    mouth: bool = False
+    speaking: bool = False
 
 
 class TTSStarted(BaseEvent):

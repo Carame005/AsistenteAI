@@ -10,6 +10,7 @@ from localcompanion.ai.conversation_manager import ConversationManager
 from localcompanion.ai.llamacpp_client import LlamaCppClient
 from localcompanion.ai.llm_client import LLMClient
 from localcompanion.ai.prompt_manager import PromptManager
+from localcompanion.ai.user_profile import load_owner_profile
 from localcompanion.behavior.behavior_manager import BehaviorManager
 from localcompanion.behavior.behavior_state import (
     apply_behavior_state,
@@ -26,6 +27,8 @@ from localcompanion.core.logging_setup import (
 from localcompanion.core.paths import resource_path
 from localcompanion.core.scheduler import Scheduler
 from localcompanion.core.state_manager import AppState, StateManager
+from localcompanion.integrations.discord_policy import ensure_channel_slot
+from localcompanion.integrations.discord_text import DiscordTextBot
 from localcompanion.memory.database import Database
 from localcompanion.memory.memory_manager import MemoryManager
 from localcompanion.perception.audio_listener import AudioListener
@@ -43,6 +46,9 @@ from localcompanion.perception.screen_watcher import CurrentWindowReader, Screen
 from localcompanion.perception.window_info import WindowReader
 from localcompanion.personality.emotion_manager import EmotionManager
 from localcompanion.personality.personality_engine import load_prompt_fragments
+from localcompanion.users.identity import IdentityStore
+from localcompanion.users.permissions import can_see_owner_profile, can_use_persistent_memory
+from localcompanion.users.secrets import ensure_secret_slots
 from localcompanion.voice.engines.base_engine import TTSBackend
 from localcompanion.voice.engines.engine_router import create_tts_backend
 from localcompanion.voice.playback.audio_player import AudioPlayer
@@ -93,6 +99,8 @@ class Application:
         self.speech: SpeechInputManager | None = None
         self.screen_watcher: ScreenWatcher | None = None
         self.memory: MemoryManager | None = None
+        self.identity: IdentityStore | None = None
+        self.discord: DiscordTextBot | None = None
         self.behavior: BehaviorManager | None = None
         self.startup_notices: list[str] = []
         self._llm_client = llm_client
@@ -184,6 +192,16 @@ class Application:
                 "No se pudo abrir la memoria. Esta sesión puede no guardarse."
             )
             self.memory = None
+        try:
+            ensure_secret_slots()
+            ensure_channel_slot()
+            self.identity = IdentityStore()
+        except Exception:
+            logger.exception("No se pudo preparar la identidad; el chat de escritorio sigue")
+            self.startup_notices.append(
+                "No se pudo preparar la identidad. El chat de este equipo sigue."
+            )
+            self.identity = None
         self.conversation = ConversationManager(
             self.bus,
             self.state,
@@ -193,6 +211,10 @@ class Application:
             prompt_manager=prompts,
             memory=self.memory,
             vision_retry_seconds=self.settings.perception.vision_retry_seconds,
+            owner_profile=load_owner_profile(resource_path("config", "profiles", "carlos.md")),
+            persist_memory=self._persist_memory,
+            show_owner_profile=self._show_owner_profile,
+            memory_user_id=self._memory_user_id,
         )
         if self.memory is not None:
             self.conversation.restore_messages(self.memory.recent_messages())
@@ -348,6 +370,23 @@ class Application:
             self.conversation.check_health,
             run_when_paused=True,
         )
+        if self.identity is not None and self.bus is not None and self.conversation is not None:
+            try:
+                self.discord = DiscordTextBot(
+                    self.bus,
+                    self.identity,
+                    enabled=self.settings.discord.enabled,
+                    is_paused=self._is_paused,
+                    is_busy=lambda: self.conversation is not None and self.conversation.busy,
+                    memory=self.memory,
+                )
+                self.discord.start()
+            except Exception:
+                logger.exception("No se pudo preparar Discord; el chat de escritorio sigue")
+                self.startup_notices.append(
+                    "Discord no está disponible. El chat de este equipo sigue."
+                )
+                self.discord = None
         await self.state.set_state(AppState.IDLE, reason="startup")
         await self.conversation.check_health()
         self._started = True
@@ -450,6 +489,15 @@ class Application:
                 except Exception:
                     logger.exception("Error al cerrar la iniciativa")
 
+            if self.discord is not None:
+                try:
+                    async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
+                        await self.discord.close()
+                except TimeoutError:
+                    logger.error("Timeout al cerrar Discord")
+                except Exception:
+                    logger.exception("Error al cerrar Discord")
+
             if self.conversation is not None:
                 try:
                     async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
@@ -487,6 +535,26 @@ class Application:
             shutdown_logging()
         finally:
             self._shutdown_done.set()
+
+    def _memory_user_id(self, platform: str, user_id: str) -> str:
+        if self.identity is None:
+            return "user_carlos"
+        return self.identity.resolve(platform, user_id).internal_id
+
+    def _persist_memory(self, platform: str, user_id: str) -> bool:
+        if self.identity is None:
+            return platform == "desktop"
+        user = self.identity.resolve(platform, user_id)
+        if not can_use_persistent_memory(user):
+            return False
+        if user.role == "owner":
+            return platform == "desktop" or self.memory is not None
+        return self.memory is not None and self.memory.has_consent(user.internal_id)
+
+    def _show_owner_profile(self, platform: str, user_id: str) -> bool:
+        if self.identity is None:
+            return platform == "desktop" and user_id in {"local", "user_carlos"}
+        return can_see_owner_profile(self.identity.resolve(platform, user_id))
 
     def _is_paused(self) -> bool:
         return self.state is not None and self.state.is_paused

@@ -91,6 +91,9 @@ behavior:
   unanswered_mode: backoff
   max_idle_backoff_seconds: 300
 
+discord:
+  enabled: true
+
 avatar:
   enabled: true
   expressions_dir: assets/expressions

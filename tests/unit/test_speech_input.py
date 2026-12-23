@@ -146,6 +146,8 @@ async def test_continuous_mode_sends_after_silence() -> None:
     async def on_message(event: BaseEvent) -> None:
         assert isinstance(event, UserMessage)
         messages.append(event.text)
+        assert event.message_type == "voice"
+        assert event.platform == "desktop"
         done.set()
 
     bus.subscribe(EventType.USER_MESSAGE, on_message)
@@ -236,6 +238,7 @@ async def test_without_review_publishes_user_message() -> None:
     async def on_message(event: BaseEvent) -> None:
         assert isinstance(event, UserMessage)
         messages.append(event.text)
+        assert event.message_type == "voice"
         done.set()
 
     bus.subscribe(EventType.USER_MESSAGE, on_message)

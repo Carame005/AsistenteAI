@@ -12,6 +12,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QWidget
 
 from localcompanion.avatar.expression_manager import ExpressionManager
+from localcompanion.avatar.state import AvatarState
 from localcompanion.core.config import AvatarSettings
 from localcompanion.personality.emotion import DEFAULT_EMOTION
 
@@ -35,6 +36,7 @@ class AvatarWindow(QWidget):
         self._drag_offset: QPoint | None = None
         self._emotion = DEFAULT_EMOTION.value
         self._talking = False
+        self.state = AvatarState()
 
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
         if settings.always_on_top:
@@ -61,14 +63,30 @@ class AvatarWindow(QWidget):
             "AvatarWindow creada size=%s always_on_top=%s", settings.size_px, settings.always_on_top
         )
 
-    def apply_expression(self, emotion: str, talking: bool) -> None:
+    def apply_expression(
+        self,
+        emotion: str,
+        talking: bool,
+        mouth: bool | None = None,
+        speaking: bool | None = None,
+    ) -> None:
         self._emotion = emotion
         self._talking = talking
+        self.state = AvatarState(
+            expression=emotion,
+            mouth=talking if mouth is None else mouth,
+            speaking=talking if speaking is None else speaking,
+        )
         pixmap = self._expressions.pixmap(emotion, talking)
         self._label.setPixmap(pixmap)
         self._label.resize(pixmap.size())
         self.resize(pixmap.size())
-        logger.debug("Avatar muestra emotion=%s talking=%s", emotion, talking)
+        logger.debug(
+            "Avatar muestra expression=%s mouth=%s speaking=%s",
+            self.state.expression,
+            self.state.mouth,
+            self.state.speaking,
+        )
 
     def _reassert_topmost(self) -> None:
         try:

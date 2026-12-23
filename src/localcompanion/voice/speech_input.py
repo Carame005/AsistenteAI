@@ -245,7 +245,16 @@ class SpeechInputManager:
                 await self._return_idle("review")
                 return
             await self._return_idle("send")
-            await self._bus.publish(UserMessage(source="speech_input", text=text))
+            await self._bus.publish(
+                UserMessage(
+                    source="speech_input",
+                    text=text,
+                    platform="desktop",
+                    user_id="local",
+                    channel_id="desktop",
+                    message_type="voice",
+                )
+            )
         except Exception:
             logger.exception("Fallo de la entrada de voz")
             await self._return_idle("speech_error")

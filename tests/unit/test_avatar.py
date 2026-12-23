@@ -40,9 +40,12 @@ def test_avatar_window_flags_and_visibility(qtbot) -> None:
     settings = AvatarSettings(size_px=80, always_on_top=True)
     window = AvatarWindow(settings, ExpressionManager(Path("assets/expressions"), 80))
     qtbot.addWidget(window)
-    window.apply_expression("angry", True)
+    window.apply_expression("angry", True, mouth=False, speaking=True)
     assert window._emotion == "angry"
     assert window._talking is True
+    assert window.state.expression == "angry"
+    assert window.state.mouth is False
+    assert window.state.speaking is True
     flags = window.windowFlags()
     assert flags & Qt.WindowType.FramelessWindowHint
     assert flags & Qt.WindowType.WindowStaysOnTopHint

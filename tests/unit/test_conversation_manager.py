@@ -729,6 +729,107 @@ async def test_spontaneous_comment_keeps_going_when_chat_is_focused() -> None:
         await bus.close()
 
 
+async def test_desktop_message_keeps_default_origin_on_the_reply() -> None:
+    client = FakeLLMClient(["[happy] Hola"])
+    bus, _state, manager = await _ready(client)
+    completed: list[AIResponseCompleted] = []
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        assert isinstance(event, AIResponseCompleted)
+        completed.append(event)
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="test", text="hola"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert completed[0].platform == "desktop"
+        assert completed[0].user_id == "local"
+        assert completed[0].channel_id == "desktop"
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_reply_keeps_the_origin_of_the_incoming_message() -> None:
+    client = FakeLLMClient(["[happy] Aquí"])
+    bus, _state, manager = await _ready(client)
+    completed: list[AIResponseCompleted] = []
+    deltas: list[str] = []
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        assert isinstance(event, AIResponseCompleted)
+        completed.append(event)
+        done.set()
+
+    async def on_delta(event: BaseEvent) -> None:
+        deltas.append(getattr(event, "channel_id", ""))
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    bus.subscribe(EventType.AI_RESPONSE_DELTA, on_delta)
+    try:
+        await bus.publish(
+            UserMessage(
+                source="test",
+                text="hola",
+                platform="discord",
+                user_id="user_1",
+                channel_id="channel_9",
+                message_type="text",
+            )
+        )
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert completed[0].platform == "discord"
+        assert completed[0].user_id == "user_1"
+        assert completed[0].channel_id == "channel_9"
+        assert deltas
+        assert set(deltas) == {"channel_9"}
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_voice_message_type_adds_the_spoken_note() -> None:
+    client = FakeLLMClient(["[happy] Vale"])
+    bus, _state, manager = await _ready(client)
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="test", text="qué jugada", message_type="voice"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        system = client.last_messages[0].content
+        assert "habla en voz alta" in system
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+def test_conversation_manager_does_not_import_perception() -> None:
+    import ast
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2] / "src/localcompanion/ai/conversation_manager.py"
+    ).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.append(node.module)
+        elif isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+    assert not any(name.startswith("localcompanion.perception") for name in imported)
+
+
 def test_restore_messages_skips_empty() -> None:
     manager = ConversationManager(
         EventBus(),

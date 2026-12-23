@@ -97,6 +97,13 @@ class ObservationSnapshot:
     context: AppContext
     captured_at: float
 
+    @property
+    def attention(self) -> str:
+        return self.context.attention
+
+    def prompt_text(self) -> str:
+        return observation_prompt(self)
+
     def window_key(self) -> tuple[int, str]:
         return (self.pid, process_stem(self.executable) or self.application.lower())
 

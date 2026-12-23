@@ -138,6 +138,10 @@ class AvatarPosition(_Section):
     y: int
 
 
+class DiscordSettings(_Section):
+    enabled: bool = True
+
+
 class AvatarSettings(_Section):
     enabled: bool = True
     expressions_dir: Path = Path("assets/expressions")
@@ -161,6 +165,7 @@ class Settings(_Section):
     memory: MemorySettings = Field(default_factory=MemorySettings)
     behavior: BehaviorSettings = Field(default_factory=BehaviorSettings)
     avatar: AvatarSettings = Field(default_factory=AvatarSettings)
+    discord: DiscordSettings = Field(default_factory=DiscordSettings)
 
 
 _SECTIONS: dict[str, type[_Section]] = {
@@ -173,6 +178,7 @@ _SECTIONS: dict[str, type[_Section]] = {
     "memory": MemorySettings,
     "behavior": BehaviorSettings,
     "avatar": AvatarSettings,
+    "discord": DiscordSettings,
 }
 
 

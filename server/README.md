@@ -6,26 +6,62 @@ Los binarios de llama.cpp se leen desde `D:\ProyectosPersonales\AIChat\server` (
 
 ## Modelo
 
-El modelo de chat es Gemma 4 E4B instruction-tuned, en el GGUF oficial de Google con QAT Q4_0:
+Hay tres instaladores para Gemma 4 E4B instruction-tuned (Q4_0, Q6_K y Q8_0). La descarga solo ocurre al ejecutar uno de ellos desde la raíz del repositorio; ninguno arranca el servidor ni detiene otros procesos.
+
+### Opción Q4_0 (por defecto)
+
+GGUF oficial de Google con QAT Q4_0:
 
 - Repositorio: https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf
 - Archivo: `gemma-4-E4B_q4_0-it.gguf` (5.15 GB)
 - Licencia de la ficha: Apache 2.0. Texto de Gemma 4: https://ai.google.dev/gemma/docs/gemma_4_license
 
-El repositorio base https://huggingface.co/google/gemma-4-E4B es safetensors y no lo carga `llama-server`. El mismo repositorio del GGUF incluye el proyector de visión `gemma-4-E4B-it-mmproj.gguf` (991 MB).
-
-Desde la raíz del repositorio, la descarga solo ocurre al ejecutar:
-
 ```bat
 server\install-llm.bat
 ```
 
-El archivo queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`, y el proyector en `models\llm\gemma-4-E4B-it-mmproj.gguf`. Esa carpeta no entra en Git. El `.bat` no arranca el servidor. Si el proyector no está, `start-llm.ps1` arranca sin visión. `LOCALCOMPANION_MMPROJ` puede apuntar a otro archivo.
+Deja el modelo en `models\llm\gemma-4-E4B_q4_0-it.gguf` y el proyector de visión `gemma-4-E4B-it-mmproj.gguf` (991 MB) del mismo repositorio.
+
+### Opción Q6_K
+
+Cuantización intermedia de `bartowski`, más calidad que Q4_0 con menos consumo que Q8_0 (~6,33 GB para el modelo + caché KV):
+
+- Repositorio: https://huggingface.co/bartowski/google_gemma-4-E4B-it-GGUF
+- Archivo: `google_gemma-4-E4B-it-Q6_K.gguf` (6.33 GB)
+- Proyector de visión: si falta, se descarga `mmproj-gemma-4-E4B-it-BF16.gguf` (991 MB) y se guarda como `gemma-4-E4B-it-mmproj.gguf`
+- Licencia: Apache 2.0. Texto de Gemma 4: https://ai.google.dev/gemma/docs/gemma_4_license
+
+```bat
+server\install-llm-q6.bat
+```
+
+Deja el modelo en `models\llm\google_gemma-4-E4B-it-Q6_K.gguf` y reutiliza `models\llm\gemma-4-E4B-it-mmproj.gguf` si ya existe.
+
+### Opción Q8_0
+
+Conversión GGUF de `ggml-org`, de mayor calidad y mayor consumo de VRAM/RAM (~8 GB para el modelo + caché KV):
+
+- Repositorio: https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF
+- Archivo: `gemma-4-E4B-it-Q8_0.gguf` (8.03 GB)
+- Proyector de visión: `mmproj-gemma-4-E4B-it-BF16.gguf` (991 MB), guardado como `gemma-4-E4B-it-mmproj.gguf`
+- Licencia: Apache 2.0. Texto de Gemma 4: https://ai.google.dev/gemma/docs/gemma_4_license
+
+```bat
+server\install-llm-q8.bat
+```
+
+Deja el modelo en `models\llm\gemma-4-E4B-it-Q8_0.gguf` y reutiliza `models\llm\gemma-4-E4B-it-mmproj.gguf` si ya existe.
+
+El repositorio base https://huggingface.co/google/gemma-4-E4B es safetensors y no lo carga `llama-server`. `models\llm` no entra en Git. Si el proyector no está, `start-llm.ps1` arranca sin visión. `LOCALCOMPANION_MMPROJ` puede apuntar a otro archivo.
+
+Si solo hay un modelo descargado, el lanzador (`LocalCompanion-Arrancar.exe`) lo elige automáticamente. Si hay varios, usa la elección guardada en `data/model_choice.json`. Esa elección se cambia en la ventana de chat, con el selector Modelo, y el servidor se reinicia. Si no hay elección guardada, usa Q4_0. `LOCALCOMPANION_MODEL` sigue mandando si está definida:
 
 ```powershell
-$env:LOCALCOMPANION_MODEL = "D:\ProyectosPersonales\AsistenteAI\models\llm\gemma-4-E4B_q4_0-it.gguf"
+$env:LOCALCOMPANION_MODEL = "D:\ProyectosPersonales\AsistenteAI\models\llm\gemma-4-E4B-it-Q8_0.gguf"
 $env:LOCALCOMPANION_LLM_API_KEY = "elige-una-clave-local"
 ```
+
+Sustituye la ruta por `models\llm\google_gemma-4-E4B-it-Q6_K.gguf` para Q6_K o por `models\llm\gemma-4-E4B_q4_0-it.gguf` para Q4_0.
 
 La misma clave debe estar disponible para la aplicación en `LOCALCOMPANION_LLM_API_KEY`. No la guardes en `config/settings.yaml`.
 

@@ -10,7 +10,7 @@ Hace falta Python 3.12 o superior y uv.
 uv sync
 ```
 
-Descarga el modelo con `server\install-llm.bat`. Queda en `models\llm\gemma-4-E4B_q4_0-it.gguf`. El mismo archivo baja el proyector de visión `models\llm\gemma-4-E4B-it-mmproj.gguf`. Si ya tenías el modelo, vuelve a ejecutar el `.bat` para bajar solo el proyector. Arranca el servidor como indica `server/README.md`, con esa ruta en `LOCALCOMPANION_MODEL`. La clave va en la variable `LOCALCOMPANION_LLM_API_KEY`, no en un archivo del proyecto.
+Descarga el modelo con `server\install-llm.bat` (Q4_0, por defecto), `server\install-llm-q6.bat` (Q6_K) o `server\install-llm-q8.bat` (Q8_0): más calidad implica más VRAM/RAM. Los archivos quedan en `models\llm\gemma-4-E4B_q4_0-it.gguf`, `models\llm\google_gemma-4-E4B-it-Q6_K.gguf` y `models\llm\gemma-4-E4B-it-Q8_0.gguf`, respectivamente. Cualquiera de los tres baja el proyector de visión `models\llm\gemma-4-E4B-it-mmproj.gguf` si aún no está. Si ya tenías el modelo, vuelve a ejecutar el `.bat` para bajar solo el proyector. Arranca el servidor como indica `server/README.md`. En la ventana, el selector Modelo cambia entre los que estén descargados, guarda la elección en `data/model_choice.json` y reinicia el servidor. El lanzador usa esa elección, salvo que `LOCALCOMPANION_MODEL` esté definida. La clave va en la variable `LOCALCOMPANION_LLM_API_KEY`, no en un archivo del proyecto.
 
 ```powershell
 $env:LOCALCOMPANION_LLM_API_KEY = "la-misma-clave-del-servidor"
@@ -44,6 +44,27 @@ Cada mensaje del chat lleva la hora local entre corchetes, con el mismo reloj qu
 
 Airi habla en un tono coloquial y juguetón. Puede ser sarcástica, y también curiosa o contenta con lo que ve. No insulta ni se queja de todo. El carácter está en `config/AIRI_SYSTEM_PROMPT.MD`.
 
+El perfil de Carlos está aparte, en `config/profiles/carlos.md`. Se puede editar a mano. Airi lo usa en el chat de este equipo para adaptar ejemplos y explicaciones. No forma parte de su personalidad.
+
+## Discord
+
+El botón Discord vincula tu cuenta. El bot de texto se conecta solo si ya hay token. Si el token todavía no existe, el chat de este equipo sigue igual.
+
+Al abrir la aplicación se crean, si no existen, estos archivos dentro de `data/`. Esa carpeta no entra en Git:
+
+- `data/discord_bot_token.txt`: el token del bot, en una sola línea y sin comillas. También vale la variable `LOCALCOMPANION_DISCORD_BOT_TOKEN`. Después hay que volver a abrir la aplicación.
+- `data/discord_client_id.txt`: Client ID de la aplicación de Discord, para vincular la cuenta. También vale `LOCALCOMPANION_DISCORD_CLIENT_ID`.
+- `data/discord_client_secret.txt`: solo si esa aplicación pide Client Secret. También vale `LOCALCOMPANION_DISCORD_CLIENT_SECRET`.
+- `data/discord_channels.json`: lista de canales autorizados. Mientras `channel_ids` esté vacío, el bot no responde en ningún servidor.
+
+En el portal de Discord hay que activar el intent de contenido de mensajes. No pegues el token en el chat ni en un archivo del repositorio. La vinculación abre Discord con el permiso `identify` y guarda el ID de la cuenta solo si Discord confirma que es tuya. No se acepta un ID escrito a mano. En el portal de Discord, la redirección tiene que ser `http://127.0.0.1:8765/callback`.
+
+En un canal autorizado, Airi responde solo si la mencionan, y contesta en ese mismo canal. Por mensaje directo solo habla contigo, y solo si tu cuenta ya está vinculada. Esas respuestas no salen por los altavoces ni se mezclan con el chat de este equipo.
+
+Un usuario de Discord no recibe el perfil de Carlos ni sus recuerdos. Hasta que escriba `acepto memoria`, Airi puede contestarle, pero no guarda nada suyo. Después, su memoria queda aparte. `no guardes mi memoria` deja de guardar, y `borra mi memoria` elimina solo lo de esa persona. En un canal público, aunque hables tú, Airi no usa tu perfil ni tus recuerdos privados, porque la respuesta la puede leer cualquiera. En tu mensaje directo sí puede usarlos.
+
+El avatar de Airi se ve en la ventana de este equipo. La API oficial de Discord no permite que un bot muestre su avatar, ni en el chat ni en una llamada. La voz de Discord tampoco está activa.
+
 ## Privacidad
 
 - La observación de pantalla viene desactivada.
@@ -51,6 +72,7 @@ Airi habla en un tono coloquial y juguetón. Puede ser sarcástica, y también c
 - No se guardan capturas salvo que lo actives en Exclusiones.
 - Puedes excluir ejecutables para que no se capturen.
 - El texto privado no se escribe en el log salvo que actives `logging.log_private_content`.
+- Lo que hace el bot de Discord queda en `logs/discord/discord.log`. Ahí se ve si se conectó, si ignoró un mensaje y por qué, y si llegó a responder. El token no aparece.
 
 ## Voz
 
@@ -74,10 +96,11 @@ Para ver el avatar encima de un juego, pon el juego en ventana sin bordes. La pa
 
 ## Memoria
 
-Memoria muestra los recuerdos. Puedes añadirlos, corregirlos, borrarlos o desactivar el guardado. «Copia de seguridad» guarda la base en `data/backups`. Al arrancar también se conserva una copia y se mantienen las cinco más recientes.
+Memoria muestra los recuerdos, con su categoría. Puedes añadirlos, corregirlos, borrarlos o desactivar el guardado. «Aprender recuerdos de lo que digo» viene apagado: entonces solo se guardan los recuerdos que pidas con «recuerda que», «no olvides» o «acuérdate», o los que escribas en esa ventana. Una opinión de un momento, como «hoy me gusta», no se guarda. Si activas el aprendizaje, también puede guardar un proyecto, un interés, una preferencia estable o una decisión, sin repetir el mismo dato. «Copia de seguridad» guarda la base en `data/backups`. Al arrancar también se conserva una copia y se mantienen las cinco más recientes.
 
 ## Problemas
 
+- Discord no responde: mira `logs/discord/discord.log`. Si el canal no está en `data/discord_channels.json`, el motivo es `channel_not_allowed`. Si no mencionas al bot, el motivo es `no_mention`.
 - LLM desconectado: arranca el servidor de `server/README.md` y comprueba el puerto 8090. No uses el puerto de AIChat.
 - LLM cargando: al abrir la aplicación, la etiqueta puede decir «cargando» mientras el modelo termina de arrancar. El primer mensaje espera hasta dos minutos. Si cancelas, el mensaje queda para reintentar. Un 503 durante la carga no apaga la visión.
 - Respuestas vacías o Airi callada: reinicia el servidor del modelo para que arranque con `--reasoning off`. Si `config/settings.yaml` conserva esperas antiguas, los valores nuevos de la sección Pantalla e Iniciativa no se aplican solos.

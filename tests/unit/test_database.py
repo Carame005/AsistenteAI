@@ -56,9 +56,13 @@ def test_legacy_database_keeps_messages(tmp_path: Path) -> None:
     memory = MemoryManager(Database(path), enabled=True, recent_limit=20)
     restored = memory.recent_messages()
     version = memory._db.connection.execute("PRAGMA user_version").fetchone()[0]
+    columns = {
+        row[1] for row in memory._db.connection.execute("PRAGMA table_info(memories)").fetchall()
+    }
     memory.close()
     assert restored == [("user", "hola")]
     assert version == SCHEMA_VERSION
+    assert "category" in columns
     assert list((tmp_path / "backups").glob("localcompanion-*.sqlite3"))
 
 

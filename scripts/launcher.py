@@ -11,9 +11,18 @@ from pathlib import Path
 
 CREATE_NEW_CONSOLE = 0x00000010
 DEFAULT_MODEL = Path("models") / "llm" / "gemma-4-E4B_q4_0-it.gguf"
+Q6_MODEL = Path("models") / "llm" / "google_gemma-4-E4B-it-Q6_K.gguf"
+Q8_MODEL = Path("models") / "llm" / "gemma-4-E4B-it-Q8_0.gguf"
+MODEL_CANDIDATES = (DEFAULT_MODEL, Q6_MODEL, Q8_MODEL)
 KEY_FILE = Path("data") / "llm_api_key.txt"
 SESSION_FILE = Path("data") / "launch_session.json"
+CHOICE_FILE = Path("data") / "model_choice.json"
 LLM_PORT = 8090
+MODEL_BY_QUANT = {
+    "q4": DEFAULT_MODEL,
+    "q6": Q6_MODEL,
+    "q8": Q8_MODEL,
+}
 
 
 def repo_root() -> Path:
@@ -62,11 +71,33 @@ def show_error(message: str) -> None:
     ctypes.windll.user32.MessageBoxW(None, message, "LocalCompanion", 0x10)
 
 
+def saved_quant(root: Path) -> str:
+    path = root / CHOICE_FILE
+    if not path.is_file():
+        return ""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    quant = raw.get("quant") if isinstance(raw, dict) else None
+    return quant if isinstance(quant, str) else ""
+
+
 def resolve_model(root: Path) -> Path | None:
     configured = os.environ.get("LOCALCOMPANION_MODEL", "").strip()
-    candidate = Path(configured) if configured else root / DEFAULT_MODEL
-    if candidate.is_file():
-        return candidate
+    if configured:
+        candidate = Path(configured)
+        return candidate if candidate.is_file() else None
+
+    saved = MODEL_BY_QUANT.get(saved_quant(root))
+    if saved is not None and (root / saved).is_file():
+        return root / saved
+
+    # Si hay varios modelos y no hay elección guardada, se usa Q4_0.
+    for candidate in MODEL_CANDIDATES:
+        path = root / candidate
+        if path.is_file():
+            return path
     return None
 
 
@@ -102,7 +133,8 @@ def main() -> int:
     model = resolve_model(root)
     if model is None:
         show_error(
-            "No está el modelo. Descárgalo con server\\install-llm.bat "
+            "No está el modelo. Descárgalo con server\\install-llm.bat (Q4), "
+            "server\\install-llm-q6.bat (Q6) o server\\install-llm-q8.bat (Q8), "
             "o define LOCALCOMPANION_MODEL."
         )
         return 1

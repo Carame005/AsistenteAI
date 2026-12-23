@@ -18,6 +18,7 @@ hiddenimports = [
     "winrt.windows.storage.streams",
     "winrt.windows.globalization",
     "qasync",
+    "discord",
     "localcompanion.voice.engines.tiny_voca_frontend.text",
     "localcompanion.voice.engines.tiny_voca_frontend.languages.spanish",
     "localcompanion.voice.engines.tiny_voca_frontend.languages.english",

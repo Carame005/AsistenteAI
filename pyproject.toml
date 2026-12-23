@@ -5,6 +5,7 @@ description = "Compañero virtual de escritorio local-first para Windows 11"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "discord-py>=2.7.1",
     "faster-whisper>=1.2.1",
     "httpx>=0.29.0",
     "mss>=10.2.0",

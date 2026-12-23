@@ -20,8 +20,16 @@ from localcompanion.ai.llm_client import (
     LLMResponseError,
     LLMUnavailable,
 )
+from localcompanion.ai.ports import (
+    ActiveWindowReader,
+    ConversationMemory,
+    ObservationView,
+    WindowView,
+)
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.ai.response_parser import ResponseParser, StreamingEmotionFilter
+from localcompanion.ai.user_profile import owner_profile_prompt
+from localcompanion.ai.windows import window_changed_drastically
 from localcompanion.core.config import LLMSettings
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
@@ -37,12 +45,6 @@ from localcompanion.core.events import (
 )
 from localcompanion.core.logging_setup import private
 from localcompanion.core.state_manager import AppState, StateManager
-from localcompanion.perception.app_context import (
-    ObservationSnapshot,
-    observation_prompt,
-    window_changed_drastically,
-)
-from localcompanion.perception.window_info import WindowInfo, WindowReader
 
 logger = logging.getLogger(__name__)
 
@@ -71,13 +73,17 @@ class ConversationManager:
         recent_message_limit: int,
         prompt_manager: PromptManager | None = None,
         parser: ResponseParser | None = None,
-        memory: object | None = None,
+        memory: ConversationMemory | None = None,
         screen_image: Callable[[], bytes | None] | None = None,
         vision_retry_seconds: float = 300,
-        refresh_observation: Callable[[], Awaitable[ObservationSnapshot | None]] | None = None,
-        window_reader: WindowReader | None = None,
+        refresh_observation: Callable[[], Awaitable[ObservationView | None]] | None = None,
+        window_reader: ActiveWindowReader | None = None,
         observation_enabled: Callable[[], bool] | None = None,
         observation_max_tokens: int = 128,
+        owner_profile: str = "",
+        persist_memory: Callable[[str, str], bool] | None = None,
+        show_owner_profile: Callable[[str, str], bool] | None = None,
+        memory_user_id: Callable[[str, str], str] | None = None,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -85,7 +91,9 @@ class ConversationManager:
         self._settings = settings
         self._prompts = prompt_manager or PromptManager()
         self._parser = parser or ResponseParser()
+        self._recent_message_limit = recent_message_limit
         self._context = ContextBuilder(recent_message_limit)
+        self._platform_contexts: dict[tuple[str, str], ContextBuilder] = {}
         self._task: asyncio.Task[None] | None = None
         self._pending_text: str | None = None
         self._llm_available: bool | None = None
@@ -107,10 +115,19 @@ class ConversationManager:
         self._window_reader = window_reader
         self._observation_enabled = observation_enabled
         self._observation_max_tokens = observation_max_tokens
-        self._snapshot: ObservationSnapshot | None = None
-        self._turn_window: WindowInfo | None = None
-        self._speech_guard_window: WindowInfo | None = None
+        self._snapshot: ObservationView | None = None
+        self._turn_window: WindowView | None = None
+        self._speech_guard_window: WindowView | None = None
         self._stale_spontaneous = False
+        self._origin_platform = "desktop"
+        self._origin_user_id = "local"
+        self._origin_channel_id = "desktop"
+        self._origin_audience = "private"
+        self._origin_display_name = ""
+        self._owner_profile = owner_profile.strip()
+        self._persist_memory = persist_memory
+        self._show_owner_profile = show_owner_profile
+        self._memory_user_id = memory_user_id
 
     def set_screen_image(self, screen_image: Callable[[], bytes | None] | None) -> None:
         self._screen_image = screen_image
@@ -118,8 +135,8 @@ class ConversationManager:
     def set_observation(
         self,
         *,
-        refresh_observation: Callable[[], Awaitable[ObservationSnapshot | None]] | None,
-        window_reader: WindowReader | None,
+        refresh_observation: Callable[[], Awaitable[ObservationView | None]] | None,
+        window_reader: ActiveWindowReader | None,
         observation_enabled: Callable[[], bool] | None,
         observation_max_tokens: int,
     ) -> None:
@@ -139,6 +156,10 @@ class ConversationManager:
         if current.pid and guarded.pid and current.pid == guarded.pid:
             return True
         return not window_changed_drastically(guarded, current)
+
+    @property
+    def busy(self) -> bool:
+        return self._task is not None and not self._task.done()
 
     @property
     def pending_text(self) -> str | None:
@@ -222,6 +243,7 @@ class ConversationManager:
             logger.debug("Comentario autónomo omitido: hay un mensaje pendiente")
             return False
         self._spontaneous = True
+        self._reset_origin()
         self._task = asyncio.create_task(
             self._run_turn(context, add_user=False, spontaneous=True, kind=kind),
             name="conversation",
@@ -268,7 +290,12 @@ class ConversationManager:
         logger.debug("Turno de usuario recibido texto=%s", private(text))
         self._spontaneous = False
         self._speech_guard_window = None
-        spoken = event.source == "speech_input"
+        spoken = event.message_type == "voice" or event.source == "speech_input"
+        self._origin_platform = event.platform
+        self._origin_user_id = event.user_id
+        self._origin_channel_id = event.channel_id
+        self._origin_audience = event.audience
+        self._origin_display_name = event.display_name
         self._pending_spoken = spoken
         self._task = asyncio.create_task(
             self._run_turn(text, add_user=True, spoken=spoken),
@@ -286,9 +313,16 @@ class ConversationManager:
     ) -> None:
         request_id = uuid4().hex
         if add_user:
-            self._context.add("user", text)
-            if self._memory is not None:
-                self._memory.add_message("user", text)
+            self._history().add("user", text)
+            if self._memory is not None and self._can_persist():
+                scope = self._memory_scope()
+                self._memory.add_message(
+                    "user",
+                    text,
+                    user_id=scope,
+                    platform=self._origin_platform,
+                )
+                self._memory.consider_turn(text, user_id=scope)
         if not spontaneous:
             self._pending_text = text
         try:
@@ -296,9 +330,15 @@ class ConversationManager:
                 reason = "spontaneous" if spontaneous else "user_message"
                 await self._state.set_state(AppState.THINKING, reason=reason)
             await self._bus.publish(
-                AIResponseStarted(source="conversation_manager", request_id=request_id)
+                AIResponseStarted(
+                    source="conversation_manager",
+                    request_id=request_id,
+                    **self._origin_fields(),
+                )
             )
-            observe = not (spontaneous and kind == "CONVERSATION")
+            observe = self._origin_platform == "desktop" and not (
+                spontaneous and kind == "CONVERSATION"
+            )
             snapshot = await self._refresh_for_turn() if observe else None
             extra = self._turn_context("" if spontaneous else text)
             if spoken and not spontaneous:
@@ -306,11 +346,9 @@ class ConversationManager:
             if snapshot is not None:
                 self.screen_summary = snapshot.summary
                 extra = (
-                    observation_prompt(snapshot)
-                    if not extra
-                    else f"{observation_prompt(snapshot)}\n\n{extra}"
+                    snapshot.prompt_text() if not extra else f"{snapshot.prompt_text()}\n\n{extra}"
                 )
-            if spontaneous and kind == "CONVERSATION":
+            if (spontaneous and kind == "CONVERSATION") or self._origin_platform != "desktop":
                 image = None
             else:
                 image = self._image_for_turn(request_id)
@@ -318,7 +356,7 @@ class ConversationManager:
             support = snapshot.summary if snapshot is not None else text
             if spontaneous:
                 context = _support_context(support, image is not None, self._last_ocr)
-                attention = snapshot.context.attention if snapshot is not None else ""
+                attention = snapshot.attention if snapshot is not None else ""
                 final_user = _spontaneous_instruction(
                     kind or "COMMENT",
                     context,
@@ -363,6 +401,7 @@ class ConversationManager:
                         text="",
                         finish_reason="stale_window",
                         cancelled=True,
+                        **self._origin_fields(),
                     )
                 )
                 return
@@ -370,16 +409,21 @@ class ConversationManager:
             finish = getattr(self._client, "last_finish_reason", None)
             if parsed.text:
                 if spontaneous:
-                    self._context.add_spontaneous(parsed.text)
+                    self._history().add_spontaneous(parsed.text)
                     self._recent_spontaneous.append(parsed.text)
                     self._last_spontaneous_text = parsed.text
                     self._last_ocr = (
                         snapshot.ocr_text if snapshot is not None else _ocr_text(support)
                     )
                 else:
-                    self._context.add("assistant", parsed.text)
-                if self._memory is not None:
-                    self._memory.add_message("assistant", parsed.text)
+                    self._history().add("assistant", parsed.text)
+                if self._memory is not None and self._can_persist():
+                    self._memory.add_message(
+                        "assistant",
+                        parsed.text,
+                        user_id=self._memory_scope(),
+                        platform=self._origin_platform,
+                    )
             else:
                 logger.warning(
                     "Respuesta vacía del LLM request_id=%s finish=%s; no se guarda",
@@ -397,6 +441,7 @@ class ConversationManager:
                     finish_reason=finish if isinstance(finish, str) else None,
                     cancelled=False,
                     emotion=parsed.emotion.value,
+                    **self._origin_fields(),
                 )
             )
             logger.info("Respuesta completada request_id=%s", request_id)
@@ -408,6 +453,7 @@ class ConversationManager:
                     text="",
                     finish_reason="cancelled",
                     cancelled=True,
+                    **self._origin_fields(),
                 )
             )
             logger.info("Respuesta cancelada request_id=%s", request_id)
@@ -442,7 +488,62 @@ class ConversationManager:
             if self._state.state is AppState.THINKING:
                 await self._state.set_state(AppState.IDLE, reason="turn_finished")
 
-    async def _refresh_for_turn(self) -> ObservationSnapshot | None:
+    def _history(self) -> ContextBuilder:
+        if self._origin_platform == "desktop":
+            return self._context
+        key = (self._origin_platform, self._origin_user_id)
+        history = self._platform_contexts.get(key)
+        if history is None:
+            history = ContextBuilder(self._recent_message_limit)
+            self._platform_contexts[key] = history
+        return history
+
+    def _profile_for_turn(self) -> str:
+        """El perfil del propietario solo entra si la identidad lo permite."""
+        if self._origin_audience != "private":
+            return ""
+        if self._show_owner_profile is not None:
+            if not self._show_owner_profile(self._origin_platform, self._origin_user_id):
+                return ""
+        elif self._origin_platform != "desktop" or self._origin_user_id not in {
+            "local",
+            "user_carlos",
+        }:
+            return ""
+        return owner_profile_prompt(self._owner_profile)
+
+    def _can_persist(self) -> bool:
+        if self._persist_memory is None:
+            return self._origin_platform == "desktop"
+        return self._persist_memory(self._origin_platform, self._origin_user_id)
+
+    def _memory_scope(self) -> str:
+        if self._memory_user_id is None:
+            return "user_carlos"
+        return self._memory_user_id(self._origin_platform, self._origin_user_id)
+
+    def _can_recall(self) -> bool:
+        if not self._can_persist():
+            return False
+        if self._memory_scope() == "user_carlos" and self._origin_audience != "private":
+            return False
+        return True
+
+    def _origin_fields(self) -> dict[str, str]:
+        return {
+            "platform": self._origin_platform,
+            "user_id": self._origin_user_id,
+            "channel_id": self._origin_channel_id,
+        }
+
+    def _reset_origin(self) -> None:
+        self._origin_platform = "desktop"
+        self._origin_user_id = "local"
+        self._origin_channel_id = "desktop"
+        self._origin_audience = "private"
+        self._origin_display_name = ""
+
+    async def _refresh_for_turn(self) -> ObservationView | None:
         if self._refresh_observation is None:
             return None
         try:
@@ -454,11 +555,7 @@ class ConversationManager:
         if snapshot is None:
             self._turn_window = None
             return None
-        self._turn_window = WindowInfo(
-            title=snapshot.title,
-            executable=snapshot.executable,
-            pid=snapshot.pid,
-        )
+        self._turn_window = snapshot
         if self._spontaneous:
             self._speech_guard_window = self._turn_window
         return snapshot
@@ -478,6 +575,8 @@ class ConversationManager:
             return
 
     def _max_tokens_for_turn(self, *, observing: bool) -> int:
+        if self._origin_platform != "desktop":
+            return self._settings.max_tokens
         if self._observation_enabled is not None:
             session = self._observation_enabled()
         else:
@@ -590,7 +689,7 @@ class ConversationManager:
         images: tuple[bytes, ...],
         progress: _StreamProgress,
     ) -> list[str]:
-        messages = self._context.build(
+        messages = self._history().build(
             self._prompts.system_prompt(),
             extra,
             final_user=final_user,
@@ -606,7 +705,7 @@ class ConversationManager:
                 self._vision_retry_seconds,
             )
             self._pause_vision()
-            messages = self._context.build(
+            messages = self._history().build(
                 self._prompts.system_prompt(),
                 _without_image_note(extra, self._image_note),
                 final_user=final_user,
@@ -651,6 +750,7 @@ class ConversationManager:
                         request_id=request_id,
                         text=shown,
                         emotion=emotion,
+                        **self._origin_fields(),
                     )
                 )
         for shown, emotion in visible.finish():
@@ -662,20 +762,34 @@ class ConversationManager:
                     request_id=request_id,
                     text=shown,
                     emotion=emotion,
+                    **self._origin_fields(),
                 )
             )
         return parts
 
     def _turn_context(self, user_text: str) -> str | None:
         parts: list[str] = []
-        if self.screen_summary and user_text and self._snapshot is None:
+        profile = self._profile_for_turn()
+        if profile:
+            parts.append(profile)
+        elif self._origin_platform != "desktop":
+            name = self._origin_display_name.strip() or "esta persona"
+            parts.append(
+                f"Hablas con {name}. No reveles datos de otras personas ni del propietario."
+            )
+        if (
+            self._origin_platform == "desktop"
+            and self.screen_summary
+            and user_text
+            and self._snapshot is None
+        ):
             parts.append(
                 "Contexto de pantalla reciente, puede estar desfasado. "
                 "Úsalo solo si ayuda a responder:\n" + self.screen_summary
             )
         memory = self._memory
-        if memory is not None:
-            recalled = memory.relevant(user_text)
+        if memory is not None and self._can_recall():
+            recalled = memory.relevant(user_text, user_id=self._memory_scope())
             if recalled:
                 parts.append("Recuerdos relevantes:\n" + "\n".join(recalled))
         if not parts:

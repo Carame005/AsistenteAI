@@ -126,6 +126,7 @@ def setup_logging(settings: LoggingSettings) -> None:
     root.setLevel(logging.DEBUG)
     root.addHandler(file_handler)
     root.addHandler(console_handler)
+    _setup_discord_log(settings, formatter, task_filter)
 
     sys.excepthook = _handle_uncaught
     threading.excepthook = _handle_thread_exception
@@ -147,7 +148,35 @@ def setup_logging(settings: LoggingSettings) -> None:
     )
 
 
-_THIRD_PARTY_LOGGERS = ("qasync", "httpcore", "httpcore2", "httpx")
+_THIRD_PARTY_LOGGERS = ("qasync", "httpcore", "httpcore2", "httpx", "discord")
+_DISCORD_LOGGER = "localcompanion.discord"
+
+
+def _setup_discord_log(
+    settings: LoggingSettings,
+    formatter: logging.Formatter,
+    task_filter: logging.Filter,
+) -> None:
+    """Deja el detalle de Discord en logs/discord/discord.log."""
+    discord_logger = logging.getLogger(_DISCORD_LOGGER)
+    for handler in list(discord_logger.handlers):
+        discord_logger.removeHandler(handler)
+        handler.close()
+    discord_path = settings.file_path.parent / "discord" / "discord.log"
+    discord_path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(
+        discord_path,
+        maxBytes=settings.max_bytes,
+        backupCount=settings.backup_count,
+        encoding="utf-8",
+    )
+    handler.setLevel(logging.DEBUG)
+    handler.setFormatter(formatter)
+    handler.addFilter(task_filter)
+    discord_logger.setLevel(logging.DEBUG)
+    discord_logger.addHandler(handler)
+    discord_logger.propagate = True
+    discord_logger.info("Log de Discord iniciado archivo=%s", discord_path)
 
 
 def _quiet_third_party(settings: LoggingSettings) -> None:
@@ -170,6 +199,10 @@ def shutdown_logging() -> None:
     root = logging.getLogger()
     for handler in list(root.handlers):
         root.removeHandler(handler)
+        handler.close()
+    discord_logger = logging.getLogger(_DISCORD_LOGGER)
+    for handler in list(discord_logger.handlers):
+        discord_logger.removeHandler(handler)
         handler.close()
     _CONFIGURED = False
 

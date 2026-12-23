@@ -12,7 +12,7 @@ SPONTANEOUS_MARK = "(Airi mira la pantalla y comenta por su cuenta)"
 
 
 class ContextBuilder:
-    """Historial en memoria. La persistencia llega en una fase posterior."""
+    """Historial de la sesión. La persistencia la hace la memoria, fuera de este objeto."""
 
     def __init__(self, recent_message_limit: int) -> None:
         self._limit = recent_message_limit

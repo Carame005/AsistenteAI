@@ -12,6 +12,9 @@ from localcompanion.core.events import (
     AvatarExpressionChanged,
     BaseEvent,
     EventType,
+    SpeechMouthChanged,
+    TTSCompleted,
+    TTSStarted,
 )
 from localcompanion.personality.emotion import Emotion
 from localcompanion.personality.emotion_manager import EmotionManager
@@ -87,6 +90,9 @@ async def test_emotion_changes_talking_and_decays() -> None:
     bus.subscribe(EventType.AVATAR_EXPRESSION_CHANGED, on_expression)
     try:
         await bus.publish(AIResponseStarted(source="test", request_id="1"))
+        await bus._queue.join()
+        assert manager.mouth is True
+        assert manager.speaking is True
         await bus.publish(
             AIResponseCompleted(
                 source="test",
@@ -101,6 +107,52 @@ async def test_emotion_changes_talking_and_decays() -> None:
         assert ("sad", True) in seen or ("sad", False) in seen
         assert manager.emotion is Emotion.HAPPY
         assert manager.talking is False
+        assert manager.mouth is False
+        assert manager.speaking is False
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_avatar_state_separates_mouth_and_speaking() -> None:
+    bus = EventBus()
+    bus.start()
+    manager = EmotionManager(
+        bus,
+        decay_seconds=5,
+        talking_hold_ms=20,
+        voice_drives_talking=lambda: True,
+    )
+    manager.start()
+    seen: list[tuple[str, bool, bool, bool]] = []
+
+    async def on_expression(event: BaseEvent) -> None:
+        assert isinstance(event, AvatarExpressionChanged)
+        seen.append((event.emotion, event.talking, event.mouth, event.speaking))
+
+    bus.subscribe(EventType.AVATAR_EXPRESSION_CHANGED, on_expression)
+    try:
+        await bus.publish(AIResponseStarted(source="test", request_id="1"))
+        await bus._queue.join()
+        assert manager.speaking is False
+        assert manager.mouth is False
+        await bus.publish(TTSStarted(source="test", request_id="1"))
+        await bus._queue.join()
+        await bus.publish(SpeechMouthChanged(source="test", open=True))
+        await bus._queue.join()
+        await bus.publish(SpeechMouthChanged(source="test", open=False))
+        await bus._queue.join()
+        await bus._queue.join()
+        assert ("happy", True, True, True) in seen
+        assert manager.mouth is False
+        assert manager.talking is False
+        assert manager.speaking is True
+        await bus.publish(TTSCompleted(source="test", request_id="1"))
+        await bus._queue.join()
+        await bus._queue.join()
+        assert manager.speaking is False
+        assert manager.mouth is False
+        assert seen[-1] == ("happy", False, False, False)
     finally:
         await manager.close()
         await bus.close()
