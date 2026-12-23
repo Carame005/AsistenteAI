@@ -763,6 +763,71 @@ async def test_spontaneous_comment_survives_a_brief_window_change() -> None:
         await bus.close()
 
 
+async def test_spontaneous_comment_survives_explorer_during_alt_tab() -> None:
+    snapshot = ObservationSnapshot(
+        application="PetitPlanet.exe",
+        title="Petit Planet",
+        executable="C:/Games/PetitPlanet.exe",
+        pid=10,
+        ocr_text="isla",
+        summary="Aplicación activa: PetitPlanet.exe | Título: Petit Planet | Texto: isla",
+        context=AppContext(
+            process="PetitPlanet.exe",
+            kind="game",
+            sheet="",
+            attention="Ignora menús estáticos o bordes del HUD.",
+        ),
+        captured_at=1.0,
+    )
+
+    class SwitchingWindows(WindowReader):
+        def __init__(self) -> None:
+            self.window = WindowInfo("Petit Planet", "C:/Games/PetitPlanet.exe", pid=10)
+
+        def read(self) -> WindowInfo:
+            return self.window
+
+    windows = SwitchingWindows()
+
+    async def refresh() -> ObservationSnapshot:
+        return snapshot
+
+    client = FakeLLMClient(hang=True)
+    bus, _state, manager = await _ready(client)
+    manager._stale_window_grace_seconds = 0
+    manager.set_observation(
+        refresh_observation=refresh,
+        window_reader=windows,
+        observation_enabled=lambda: True,
+        observation_max_tokens=64,
+    )
+    completed: list[AIResponseCompleted] = []
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        assert isinstance(event, AIResponseCompleted)
+        completed.append(event)
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "isla")
+        await client.started.wait()
+        windows.window = WindowInfo("", "C:/Windows/explorer.exe", pid=6220)
+        await asyncio.sleep(0.6)
+        assert manager.busy
+        assert manager.speech_allowed()
+        assert completed == []
+        windows.window = WindowInfo("YouTube", "C:/Apps/chrome.exe", pid=22)
+        async with asyncio.timeout(2):
+            await done.wait()
+        assert completed[0].cancelled is True
+        assert manager.speech_allowed() is False
+    finally:
+        await manager.close()
+        await bus.close()
+
+
 async def test_spontaneous_comment_keeps_going_when_chat_is_focused() -> None:
     snapshot = ObservationSnapshot(
         application="opera.exe",

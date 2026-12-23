@@ -36,7 +36,7 @@ from localcompanion.ai.ports import (
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.ai.response_parser import ResponseParser, StreamingEmotionFilter
 from localcompanion.ai.user_profile import owner_profile_prompt
-from localcompanion.ai.windows import window_changed_drastically
+from localcompanion.ai.windows import is_shell_window, window_changed_drastically
 from localcompanion.core.config import LLMSettings
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
@@ -194,6 +194,8 @@ class ConversationManager:
             return True
         current = self._window_reader.read()
         if current.pid and current.pid == os.getpid():
+            return True
+        if is_shell_window(current):
             return True
         if current.pid and guarded.pid and current.pid == guarded.pid:
             return True
