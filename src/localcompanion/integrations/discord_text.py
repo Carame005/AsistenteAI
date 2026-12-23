@@ -72,6 +72,10 @@ class DiscordTextBot:
             len(access.channel_ids),
             access.allow_owner_dm,
         )
+        if not access.channel_ids:
+            logger.warning(
+                "Discord no tiene canales autorizados; en un servidor no responderá"
+            )
         self._task = asyncio.create_task(self._run(), name="discord-text")
 
     async def close(self) -> None:
@@ -131,6 +135,11 @@ class DiscordTextBot:
             await client.start(token)
         except asyncio.CancelledError:
             raise
+        except discord.errors.PrivilegedIntentsRequired:
+            logger.error(
+                "Discord rechazó la conexión: activa Message Content Intent "
+                "en el portal del bot. El escritorio sigue."
+            )
         except Exception:
             logger.exception("No se pudo conectar el bot de Discord; el escritorio sigue")
         finally:

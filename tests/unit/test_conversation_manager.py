@@ -246,6 +246,8 @@ async def test_user_turn_sends_portrait_with_the_screen() -> None:
         system = client.last_messages[0].content
         assert "La segunda imagen eres tú, Airi" in system
         assert "No la trates como otra persona" in system
+        assert "no forma parte de la pantalla" in system
+        assert "No comentes la imagen de referencia ni tu propio dibujo del escritorio." in system
     finally:
         await manager.close()
         await bus.close()
@@ -489,6 +491,7 @@ def test_spontaneous_instruction_is_concrete_and_avoids_repeats() -> None:
     assert "Parece que" in comment
     assert "Veo que" in comment
     assert "No nombres el juego ni la aplicación." in comment
+    assert "tu propio avatar del escritorio" in comment
     assert "No uses emojis." in comment
     assert "No insultes ni critiques todo." in comment
     assert "solo de apoyo" in comment

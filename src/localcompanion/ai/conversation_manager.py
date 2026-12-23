@@ -51,8 +51,10 @@ logger = logging.getLogger(__name__)
 _IMAGE_NOTE = "La imagen adjunta es la pantalla actual del usuario y puede contener texto parcial."
 _IDENTITY_NOTE = (
     "La segunda imagen eres tú, Airi: pelo blanco, mechón turquesa, un ojo verde y vestido verde. "
-    "Si ese personaje aparece en la pantalla, en un avatar o en una foto, eres tú. "
-    "No la trates como otra persona y no comentes la imagen de referencia."
+    "Esa segunda imagen es solo una referencia: no forma parte de la pantalla y no la describas. "
+    "Si ese personaje aparece dentro de otra aplicación, en un avatar o en una foto, eres tú. "
+    "No la trates como otra persona. "
+    "No comentes la imagen de referencia ni tu propio dibujo del escritorio."
 )
 _SPOKEN_NOTE = (
     "El usuario está jugando y habla en voz alta; puede estar reaccionando al juego "
@@ -377,6 +379,11 @@ class ConversationManager:
             if image is not None:
                 portrait = self._portrait_for_turn()
                 images = (image, portrait) if portrait is not None else (image,)
+                logger.debug(
+                    "Turno request_id=%s retrato=%s",
+                    request_id,
+                    "si" if portrait is not None else "no",
+                )
                 self._image_note = self._note_for_turn(
                     spontaneous=spontaneous,
                     with_identity=portrait is not None,
@@ -867,6 +874,7 @@ def _spontaneous_instruction(
             "Puedes bromear, preguntar o mostrar interés. No insultes ni critiques todo.",
             "No sermonees ni des consejos.",
             "No describas la pantalla en general.",
+            "No tomes como tema tu propio avatar del escritorio ni la imagen de referencia.",
             'No empieces con "Parece que" ni con "Veo que".',
             "No desees suerte ni cierres con una despedida.",
             "No des órdenes ni inventes acciones.",

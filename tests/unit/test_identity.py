@@ -87,7 +87,7 @@ def test_placeholder_comment_is_not_a_secret(tmp_path: Path, monkeypatch) -> Non
 def test_oauth_prepare_uses_identify_and_pkce(monkeypatch) -> None:
     monkeypatch.setattr(
         "localcompanion.users.discord_oauth.oauth_client_id",
-        lambda: "client-de-prueba",
+        lambda: "123456789012345678",
     )
     url, state, verifier = prepare_oauth()
     assert url.startswith("https://discord.com/oauth2/authorize?")
@@ -106,6 +106,19 @@ def test_oauth_without_client_id_does_not_start(monkeypatch) -> None:
         assert "discord_client_id.txt" in str(exc)
     else:
         raise AssertionError("sin Client ID no debe prepararse OAuth2")
+
+
+def test_oauth_rejects_a_client_id_that_is_not_numeric(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "localcompanion.users.discord_oauth.oauth_client_id",
+        lambda: "token.con.puntos",
+    )
+    try:
+        prepare_oauth()
+    except DiscordLinkError as exc:
+        assert "número de la aplicación" in str(exc)
+    else:
+        raise AssertionError("un Client ID que no es numérico no debe abrir Discord")
 
 
 def test_gitignore_names_discord_secrets() -> None:

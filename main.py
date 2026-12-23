@@ -297,7 +297,7 @@ async def _run(qt_app: QApplication) -> None:
             window.set_model_busy(False)
 
     def model_changed(quant: str) -> None:
-        tasks.spawn(switch_model, quant)
+        tasks.spawn(lambda: switch_model(quant), "model-switch")
 
     def shutdown_all() -> None:
         answer = QMessageBox.question(

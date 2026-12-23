@@ -33,7 +33,15 @@ def prepare_oauth() -> tuple[str, str, str]:
     """Prepara la URL de OAuth2. No abre Discord si falta el client id."""
     client_id = oauth_client_id()
     if not client_id:
-        raise DiscordLinkError("Falta el Client ID. Guárdalo en data/discord_client_id.txt.")
+        raise DiscordLinkError(
+            "Falta el Client ID de la aplicación. Cópialo del portal de Discord, "
+            "en OAuth2, y guárdalo en data/discord_client_id.txt."
+        )
+    if not client_id.isdigit():
+        raise DiscordLinkError(
+            "El Client ID tiene que ser el número de la aplicación de Discord. "
+            "Está en el portal, en OAuth2. El ID de tu cuenta no sirve para abrir la vinculación."
+        )
     state = secrets.token_urlsafe(24)
     verifier = secrets.token_urlsafe(64)
     challenge = (

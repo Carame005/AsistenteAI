@@ -63,7 +63,13 @@ class DiscordDialog(QDialog):
     def _refresh(self) -> None:
         owner = self._store.owner()
         linked = owner.platform_accounts.get("discord", "")
-        client = "configurado" if oauth_client_id() else "falta data/discord_client_id.txt"
+        client_id = oauth_client_id()
+        if not client_id:
+            client = "falta. Cópialo del portal de Discord, en OAuth2, a data/discord_client_id.txt"
+        elif not client_id.isdigit():
+            client = "no es válido. Tiene que ser el número de la aplicación"
+        else:
+            client = "configurado"
         bot = (
             "preparado"
             if bot_token_configured()
@@ -71,8 +77,10 @@ class DiscordDialog(QDialog):
         )
         linked_text = linked if linked else "sin vincular"
         self.status.setText(
-            "La cuenta se vincula con Discord OAuth2 y el permiso identify.\n"
-            "En el portal de Discord, la redirección es http://127.0.0.1:8765/callback.\n"
+            "La cuenta se vincula cuando Discord confirma quién eres. "
+            "No hace falta escribir el ID de tu cuenta.\n"
+            "El Client ID es el de la aplicación, en el portal de Discord, pestaña OAuth2.\n"
+            "En el portal, la redirección es http://127.0.0.1:8765/callback.\n"
             f"Propietario: {owner.display_name} ({owner.internal_id}).\n"
             f"Discord vinculado: {linked_text}.\n"
             f"Client ID: {client}.\n"
@@ -92,7 +100,9 @@ class DiscordDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Discord",
-                "Falta el Client ID. Guárdalo en data/discord_client_id.txt.",
+                "Falta el Client ID de la aplicación. "
+                "Cópialo del portal de Discord, en OAuth2, "
+                "y guárdalo en data/discord_client_id.txt.",
             )
             return
         self.link_button.setEnabled(False)

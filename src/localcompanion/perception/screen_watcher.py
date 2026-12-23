@@ -226,7 +226,9 @@ class ScreenWatcher:
         return np.array(self._capture.capture(region), copy=True)
 
     def _store_masked(self, frame: np.ndarray) -> None:
-        mask_regions(frame, self._own_rects(), getattr(self._capture, "origin", (0, 0)))
+        rects = self._own_rects()
+        mask_regions(frame, rects, getattr(self._capture, "origin", (0, 0)))
+        logger.debug("Ventanas propias tapadas=%s", len(rects))
         self._analyzer.store_frame(frame)
 
     def _periodic_due(self) -> bool:

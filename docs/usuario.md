@@ -53,11 +53,11 @@ El botón Discord vincula tu cuenta. El bot de texto se conecta solo si ya hay t
 Al abrir la aplicación se crean, si no existen, estos archivos dentro de `data/`. Esa carpeta no entra en Git:
 
 - `data/discord_bot_token.txt`: el token del bot, en una sola línea y sin comillas. También vale la variable `LOCALCOMPANION_DISCORD_BOT_TOKEN`. Después hay que volver a abrir la aplicación.
-- `data/discord_client_id.txt`: Client ID de la aplicación de Discord, para vincular la cuenta. También vale `LOCALCOMPANION_DISCORD_CLIENT_ID`.
+- `data/discord_client_id.txt`: Client ID de la aplicación de Discord, para vincular la cuenta. Está en el portal de desarrolladores, en la aplicación del bot, pestaña OAuth2. También aparece como Application ID en General Information. El ID de tu cuenta de Discord no vale aquí: si se guarda ese número, Discord muestra «aplicación desconocida». También vale `LOCALCOMPANION_DISCORD_CLIENT_ID`.
 - `data/discord_client_secret.txt`: solo si esa aplicación pide Client Secret. También vale `LOCALCOMPANION_DISCORD_CLIENT_SECRET`.
 - `data/discord_channels.json`: lista de canales autorizados. Mientras `channel_ids` esté vacío, el bot no responde en ningún servidor.
 
-En el portal de Discord hay que activar el intent de contenido de mensajes. No pegues el token en el chat ni en un archivo del repositorio. La vinculación abre Discord con el permiso `identify` y guarda el ID de la cuenta solo si Discord confirma que es tuya. No se acepta un ID escrito a mano. En el portal de Discord, la redirección tiene que ser `http://127.0.0.1:8765/callback`.
+En el portal de Discord hay que activar el intent de contenido de mensajes. Si ese intent está apagado, el bot se desconecta al arrancar y el chat de este equipo sigue. No pegues el token en el chat ni en un archivo del repositorio. La vinculación abre Discord con el permiso `identify` y guarda el ID de la cuenta solo si Discord confirma que es tuya. No se acepta un ID escrito a mano. En el portal de Discord, la redirección tiene que ser `http://127.0.0.1:8765/callback`.
 
 En un canal autorizado, Airi responde solo si la mencionan, y contesta en ese mismo canal. Por mensaje directo solo habla contigo, y solo si tu cuenta ya está vinculada. Esas respuestas no salen por los altavoces ni se mezclan con el chat de este equipo.
 

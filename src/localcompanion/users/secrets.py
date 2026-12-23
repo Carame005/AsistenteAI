@@ -13,7 +13,10 @@ CLIENT_SECRET_FILE = Path("data/discord_client_secret.txt")
 
 _PLACEHOLDERS = {
     BOT_TOKEN_FILE: "# Pega aquí el token del bot de Discord. Una sola línea, sin comillas.\n",
-    CLIENT_ID_FILE: "# Pega aquí el Client ID de la aplicación de Discord.\n",
+    CLIENT_ID_FILE: (
+        "# Pega aquí el Client ID de la aplicación de Discord, el de la pestaña OAuth2.\n"
+        "# No es el ID de tu cuenta ni el token del bot.\n"
+    ),
     CLIENT_SECRET_FILE: (
         "# Opcional. Pega aquí el Client Secret si la aplicación de Discord lo pide.\n"
     ),
