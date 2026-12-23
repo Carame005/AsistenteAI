@@ -3,6 +3,8 @@
 
 # Entorno y artefactos de Python
 .venv/
+.venv-discord-voice/
+.venv-discord-*/
 __pycache__/
 *.pyc
 *.egg-info/

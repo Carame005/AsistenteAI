@@ -678,6 +678,7 @@ async def test_spontaneous_comment_is_dropped_when_window_changes() -> None:
 
     client = FakeLLMClient(hang=True)
     bus, _state, manager = await _ready(client)
+    manager._stale_window_grace_seconds = 0
     manager.set_observation(
         refresh_observation=refresh,
         window_reader=windows,
@@ -701,6 +702,58 @@ async def test_spontaneous_comment_is_dropped_when_window_changes() -> None:
             await done.wait()
         assert completed[0].cancelled is True
         assert manager.context.messages == ()
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_spontaneous_comment_survives_a_brief_window_change() -> None:
+    snapshot = ObservationSnapshot(
+        application="PetitPlanet.exe",
+        title="Petit Planet",
+        executable="C:/Games/PetitPlanet.exe",
+        pid=10,
+        ocr_text="isla",
+        summary="Aplicación activa: PetitPlanet.exe | Título: Petit Planet | Texto: isla",
+        context=AppContext(
+            process="PetitPlanet.exe",
+            kind="game",
+            sheet="",
+            attention="Ignora menús estáticos o bordes del HUD.",
+        ),
+        captured_at=1.0,
+    )
+
+    class SwitchingWindows(WindowReader):
+        def __init__(self) -> None:
+            self.window = WindowInfo("Petit Planet", "C:/Games/PetitPlanet.exe", pid=10)
+
+        def read(self) -> WindowInfo:
+            return self.window
+
+    windows = SwitchingWindows()
+
+    async def refresh() -> ObservationSnapshot:
+        return snapshot
+
+    client = FakeLLMClient(hang=True)
+    bus, _state, manager = await _ready(client)
+    manager._stale_window_grace_seconds = 1.0
+    manager.set_observation(
+        refresh_observation=refresh,
+        window_reader=windows,
+        observation_enabled=lambda: True,
+        observation_max_tokens=64,
+    )
+    try:
+        assert manager.request_spontaneous("COMMENT", "isla")
+        await client.started.wait()
+        windows.window = WindowInfo("Terminal", "C:/Apps/WindowsTerminal.exe", pid=22)
+        await asyncio.sleep(0.4)
+        windows.window = WindowInfo("Petit Planet", "C:/Games/PetitPlanet.exe", pid=10)
+        await asyncio.sleep(0.4)
+        assert manager.busy
+        assert manager._task is not None and not manager._task.done()
     finally:
         await manager.close()
         await bus.close()

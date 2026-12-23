@@ -9,6 +9,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
 from uuid import uuid4
 
 from localcompanion.ai.context_builder import ContextBuilder
@@ -62,6 +63,7 @@ _SPOKEN_NOTE = (
     "pantalla en una frase, sin preguntarle qué le pasa ni a qué juega."
 )
 _RECENT_SPONTANEOUS = 5
+_STALE_WINDOW_GRACE_SECONDS = 2.0
 _OCR_MARK = " | Texto: "
 _IMAGE_STATUSES = {400, 415, 422, 500}
 _IMAGE_MARKERS = ("image", "vision", "multimodal", "mmproj", "image_url")
@@ -92,6 +94,7 @@ class ConversationManager:
         persist_memory: Callable[[str, str], bool] | None = None,
         show_owner_profile: Callable[[str, str], bool] | None = None,
         memory_user_id: Callable[[str, str], str] | None = None,
+        stale_window_grace_seconds: float = _STALE_WINDOW_GRACE_SECONDS,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -128,6 +131,7 @@ class ConversationManager:
         self._turn_window: WindowView | None = None
         self._speech_guard_window: WindowView | None = None
         self._stale_spontaneous = False
+        self._stale_window_grace_seconds = max(0.0, stale_window_grace_seconds)
         self._origin_platform = "desktop"
         self._origin_user_id = "local"
         self._origin_channel_id = "desktop"
@@ -168,6 +172,26 @@ class ConversationManager:
         if current.pid and guarded.pid and current.pid == guarded.pid:
             return True
         return not window_changed_drastically(guarded, current)
+
+    def _window_label(self, window: WindowView | None) -> str:
+        if window is None:
+            return "ninguna"
+        name = Path(window.executable).name.strip() or "desconocida"
+        return f"{name} pid={window.pid}"
+
+    async def _window_change_persisted(self) -> bool:
+        """Un cambio breve de foco no descarta el comentario; uno sostenido sí."""
+        if self.speech_allowed():
+            return False
+        grace = self._stale_window_grace_seconds
+        if grace <= 0:
+            return True
+        deadline = time.monotonic() + grace
+        while time.monotonic() < deadline:
+            await asyncio.sleep(min(0.25, grace))
+            if self.speech_allowed():
+                return False
+        return not self.speech_allowed()
 
     @property
     def busy(self) -> bool:
@@ -413,7 +437,7 @@ class ConversationManager:
                         await watch
                     except asyncio.CancelledError:
                         pass
-            if spontaneous and not self.speech_allowed():
+            if spontaneous and await self._window_change_persisted():
                 self._stale_spontaneous = True
             if self._stale_spontaneous:
                 logger.info("Comentario autónomo descartado: la ventana activa cambió")
@@ -584,16 +608,31 @@ class ConversationManager:
         return snapshot
 
     async def _watch_stale_window(self) -> None:
+        foreign_since: float | None = None
         try:
             while not self._stale_spontaneous:
                 await asyncio.sleep(0.25)
-                if not self.speech_allowed():
-                    self._stale_spontaneous = True
-                    logger.info("La ventana activa cambió durante un comentario autónomo")
-                    task = self._task
-                    if task is not None and not task.done():
-                        task.cancel()
-                    return
+                if self.speech_allowed():
+                    foreign_since = None
+                    continue
+                now = time.monotonic()
+                if foreign_since is None:
+                    foreign_since = now
+                    if self._stale_window_grace_seconds > 0:
+                        continue
+                elif now - foreign_since < self._stale_window_grace_seconds:
+                    continue
+                current = self._window_reader.read() if self._window_reader is not None else None
+                self._stale_spontaneous = True
+                logger.info(
+                    "La ventana activa cambió durante un comentario autónomo antes=%s ahora=%s",
+                    self._window_label(self._speech_guard_window),
+                    self._window_label(current),
+                )
+                task = self._task
+                if task is not None and not task.done():
+                    task.cancel()
+                return
         except asyncio.CancelledError:
             return
 

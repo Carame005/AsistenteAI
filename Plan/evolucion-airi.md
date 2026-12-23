@@ -17,11 +17,11 @@ Seguimiento de la evolución aprobada el 2026-12-23. Este archivo sirve para ret
 
 ## Pendiente
 
-- Fase 7. Sigue bloqueada. `discord.py` 2.7.1 está instalado sin extra de voz: faltan PyNaCl y `davey`. La recepción no forma parte de `discord.py`; la extensión publicada `discord-ext-voice-recv` 0.5.2a179 es de junio de 2025 y no declara DAVE. El arreglo de recepción con DAVE sigue en un pull request abierto, y el de `davey` 0.2.0 en discord.py también. No usar forks ni parches no publicados. La voz sigue bloqueada aunque el token de texto ya pueda estar en el archivo local.
+- Fase 7. Sigue bloqueada. Hay una prueba aislada en `src/localcompanion/integrations/discord/voice/`, con entorno propio y sin STT. Las versiones comprobadas son `discord.py` 2.7.1, PyNaCl 1.5.0, `davey` 0.1.7 y `discord-ext-voice-recv` 0.5.2a179. La versión publicada de voice-recv no descifra DAVE; la prueba descifra en un puente propio y no instala el pull request 54. Falta la prueba en un canal real con consentimiento. El escritorio sigue sin el extra de voz. Decisión D-054.
 
 ## Cómo retomar
 
 1. Leer este archivo y `.cursor/knowledge/changelog.md`.
-2. La Fase 7 sigue bloqueada. No la implementes hasta comprobar recepción de audio y DAVE. No reescribas lo que ya funciona.
+2. La Fase 7 sigue bloqueada. No integres STT, respuestas ni memoria de voz hasta validar la recepción en un canal real. No reescribas lo que ya funciona.
 3. Dejar el escritorio usable y las pruebas en verde al cerrar cada fase.
-4. No implementar la voz de Discord mientras siga bloqueada.
+4. No implementar la voz de Discord en la aplicación mientras siga bloqueada. La prueba aislada no forma parte del arranque.

@@ -1,0 +1,9 @@
+# Entorno aislado de la prueba de recepción. No instalar en el .venv del escritorio.
+# Resuelto y comprobado el 2026-12-23 con Python 3.12.6.
+# discord.py[voice] 2.7.1 exige PyNaCl>=1.5,<1.6. PyNaCl 1.6.2 no resuelve con ese extra.
+# Sin tope, el extra instala davey 0.2.1. discord.py 2.7.1 no llama a
+# prepare_transition/execute_transition, así que la prueba usa davey 0.1.7.
+discord.py==2.7.1
+PyNaCl==1.5.0
+davey==0.1.7
+discord-ext-voice-recv==0.5.2a179
