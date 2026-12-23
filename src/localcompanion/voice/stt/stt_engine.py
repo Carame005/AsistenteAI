@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 import unicodedata
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -179,7 +180,10 @@ class FasterWhisperEngine(STTEngine):
         if model is None:
             raise RuntimeError("El modelo STT no está cargado")
         audio = np.asarray(samples, dtype=np.float32).reshape(-1)
+        started = time.perf_counter()
         result = await asyncio.to_thread(self._transcribe_sync, model, audio)
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        logger.info("STT transcripción latencia_ms=%.1f", elapsed_ms)
         logger.debug("Transcripción texto=%s", private(result.text))
         return result
 

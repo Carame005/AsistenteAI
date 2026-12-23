@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from localcompanion.core.logging_setup import private
 from localcompanion.memory.database import Database
@@ -42,15 +44,25 @@ class MemoryRecord:
     kind: str
     source: str
     category: str = "contexto"
+    updated_at: str = ""
+    expires_at: str | None = None
 
 
 class MemoryManager:
     """Si la memoria está desactivada, no lee ni escribe."""
 
-    def __init__(self, database: Database, *, enabled: bool, recent_limit: int) -> None:
+    def __init__(
+        self,
+        database: Database,
+        *,
+        enabled: bool,
+        recent_limit: int,
+        context_expiry_days: int = 14,
+    ) -> None:
         self._db = database
         self.enabled = enabled
         self._recent_limit = recent_limit
+        self._context_expiry_days = context_expiry_days
         self._conversation_id: int | None = None
         stored = self.preference("memory_auto_extract")
         self.auto_extract = stored == "true"
@@ -150,15 +162,23 @@ class MemoryManager:
         text = content.strip()
         if not text:
             raise ValueError("El recuerdo está vacío")
+        expires_at = self._expiry_for(kind, category)
         cursor = self._db.connection.execute(
             """
-            INSERT INTO memories(content, kind, source, category, user_id)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO memories(content, kind, source, category, user_id, expires_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (text, kind, source, category, user_id),
+            (text, kind, source, category, user_id, expires_at),
         )
         self._db.connection.commit()
-        return MemoryRecord(int(cursor.lastrowid), text, kind, source, category)
+        return MemoryRecord(
+            int(cursor.lastrowid),
+            text,
+            kind,
+            source,
+            category,
+            expires_at=expires_at,
+        )
 
     def update_memory(
         self,
@@ -171,23 +191,34 @@ class MemoryManager:
             raise ValueError("El tipo de recuerdo debe ser hecho o inferencia")
         if category is not None and category not in CATEGORIES:
             raise ValueError("La categoría del recuerdo no es válida")
+        current = self._db.connection.execute(
+            "SELECT category FROM memories WHERE id = ?",
+            (memory_id,),
+        ).fetchone()
+        resolved_category = category
+        if resolved_category is None:
+            resolved_category = (
+                "contexto" if current is None else str(current["category"] or "contexto")
+            )
+        expires_at = self._expiry_for(kind, resolved_category)
         if category is None:
             self._db.connection.execute(
                 """
                 UPDATE memories
-                SET content = ?, kind = ?, updated_at = CURRENT_TIMESTAMP
+                SET content = ?, kind = ?, expires_at = ?, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
-                (content.strip(), kind, memory_id),
+                (content.strip(), kind, expires_at, memory_id),
             )
         else:
             self._db.connection.execute(
                 """
                 UPDATE memories
-                SET content = ?, kind = ?, category = ?, updated_at = CURRENT_TIMESTAMP
+                SET content = ?, kind = ?, category = ?, expires_at = ?,
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
-                (content.strip(), kind, category, memory_id),
+                (content.strip(), kind, category, expires_at, memory_id),
             )
         self._db.connection.commit()
 
@@ -198,7 +229,7 @@ class MemoryManager:
     def list_memories(self, user_id: str = OWNER_MEMORY_ID) -> list[MemoryRecord]:
         rows = self._db.connection.execute(
             """
-            SELECT id, content, kind, source, category FROM memories
+            SELECT id, content, kind, source, category, updated_at, expires_at FROM memories
             WHERE user_id = ?
             ORDER BY id
             """,
@@ -211,9 +242,28 @@ class MemoryManager:
                 str(row["kind"]),
                 str(row["source"]),
                 str(row["category"] or "contexto"),
+                str(row["updated_at"] or ""),
+                None if row["expires_at"] is None else str(row["expires_at"]),
             )
             for row in rows
         ]
+
+    def _recallable(self, user_id: str) -> list[MemoryRecord]:
+        now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+        return [
+            record
+            for record in self.list_memories(user_id)
+            if record.expires_at is None or record.expires_at > now
+        ]
+
+    def _expiry_for(self, kind: str, category: str) -> str | None:
+        """Los hechos confirmados no caducan. Inferencias y contexto no confirmado sí."""
+        if kind == "hecho":
+            return None
+        if kind != "inferencia" and category != "contexto":
+            return None
+        expires = datetime.now(UTC) + timedelta(days=self._context_expiry_days)
+        return expires.strftime("%Y-%m-%d %H:%M:%S")
 
     def consider_turn(
         self,
@@ -274,17 +324,47 @@ class MemoryManager:
     def relevant(self, query: str, limit: int = 3, *, user_id: str = OWNER_MEMORY_ID) -> list[str]:
         if not self.enabled:
             return []
+        started = time.perf_counter()
         words = _keywords(query)
         if not words:
             return []
-        scored: list[tuple[int, MemoryRecord]] = []
-        for record in self.list_memories(user_id):
+        scored: list[tuple[int, int, str, MemoryRecord]] = []
+        for record in self._recallable(user_id):
             overlap = len(words & _keywords(record.content))
             if overlap:
-                scored.append((overlap, record))
-        scored.sort(key=lambda item: item[0], reverse=True)
+                fact_rank = 1 if record.kind == "hecho" else 0
+                scored.append((overlap, fact_rank, record.updated_at, record))
+        scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
         chosen = scored[:limit]
-        return [f"[{record.category}/{record.kind}] {record.content}" for _score, record in chosen]
+        logger.debug(
+            "Memoria relevant resultados=%s latencia_ms=%.1f",
+            len(chosen),
+            (time.perf_counter() - started) * 1000,
+        )
+        return [f"[{record.category}/{record.kind}] {record.content}" for *_rest, record in chosen]
+
+    def older_excerpt(self, *, user_id: str = OWNER_MEMORY_ID, platform: str = "desktop") -> str:
+        """Resume de forma extractiva los mensajes que ya no caben en la ventana reciente."""
+        if not self.enabled:
+            return ""
+        rows = self._db.connection.execute(
+            """
+            SELECT role, content FROM messages
+            WHERE user_id = ? AND platform = ?
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (user_id, platform, 6, self._recent_limit),
+        ).fetchall()
+        if not rows:
+            return ""
+        lines = []
+        for row in reversed(rows):
+            content = " ".join(str(row["content"]).split())
+            if len(content) > 160:
+                content = content[:159].rstrip() + "…"
+            lines.append(f"{row['role']}: {content}")
+        return "Resumen de lo hablado antes de la ventana reciente:\n" + "\n".join(lines)
 
     def has_consent(self, user_id: str) -> bool:
         if user_id == OWNER_MEMORY_ID:

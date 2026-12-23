@@ -38,6 +38,7 @@ class FakeLLMClient(LLMClient):
         self.fail_with_image = False
         self.health_results: list[LLMHealth] = []
         self.stream_errors: list[Exception] = []
+        self.error_after_chunk: Exception | None = None
 
     async def health_check(self) -> LLMHealth:
         if self.health_results:
@@ -74,8 +75,10 @@ class FakeLLMClient(LLMClient):
             raise self.error
         if self.hang:
             await asyncio.sleep(30)
-        for chunk in self.chunks:
+        for index, chunk in enumerate(self.chunks):
             yield chunk
+            if index == 0 and self.error_after_chunk is not None:
+                raise self.error_after_chunk
 
     async def aclose(self) -> None:
         return None

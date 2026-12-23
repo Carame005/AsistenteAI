@@ -273,11 +273,13 @@ class VoiceManager:
             return
         try:
             logger.debug("Sintetizando frase texto=%s", private(sentence.text))
+            started = time.perf_counter()
             samples, sample_rate = await self._engine.synthesize(
                 sentence.text,
                 voice_id,
                 speech_rate=self.speech_rate,
             )
+            logger.info("TTS síntesis latencia_ms=%.1f", (time.perf_counter() - started) * 1000)
             if generation != self._generation:
                 return
             await self._put_audio(

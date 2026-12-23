@@ -9,6 +9,7 @@ from localcompanion.ai.llm_client import ChatMessage
 logger = logging.getLogger(__name__)
 
 SPONTANEOUS_MARK = "(Airi mira la pantalla y comenta por su cuenta)"
+DEFAULT_CONTEXT_CHAR_BUDGET = 6000
 
 
 class ContextBuilder:
@@ -16,6 +17,7 @@ class ContextBuilder:
 
     def __init__(self, recent_message_limit: int) -> None:
         self._limit = recent_message_limit
+        self._store_limit = max(recent_message_limit * 2, recent_message_limit)
         self._messages: list[ChatMessage] = []
 
     @property
@@ -24,6 +26,9 @@ class ContextBuilder:
 
     def add(self, role: str, content: str) -> None:
         self._messages.append(ChatMessage(role=role, content=content))
+        overflow = len(self._messages) - self._store_limit
+        if overflow > 0:
+            del self._messages[:overflow]
         logger.debug(
             "Mensaje añadido al contexto role=%s total=%s",
             role,
@@ -36,7 +41,7 @@ class ContextBuilder:
         self.add("assistant", text)
 
     def replace(self, messages: list[ChatMessage]) -> None:
-        self._messages = list(messages)
+        self._messages = list(messages)[-self._store_limit :]
         logger.debug("Contexto restaurado; mensajes=%s", len(self._messages))
 
     def build(
@@ -61,6 +66,50 @@ class ContextBuilder:
             len(self._messages),
         )
         return built
+
+
+def clip_extra(extra: str | None, budget: int) -> str | None:
+    """Recorta el bloque extra. El mensaje del usuario no pasa por aquí."""
+    if extra is None:
+        return None
+    text = extra.strip()
+    if not text:
+        return None
+    if budget <= 0 or len(text) <= budget:
+        return text
+    clipped = text[: max(0, budget - 1)].rstrip() + "…"
+    logger.debug("Contexto extra recortado de %s a %s caracteres", len(text), len(clipped))
+    return clipped
+
+
+def compose_turn_extra(
+    *,
+    profile: str = "",
+    guest_note: str = "",
+    older_excerpt: str = "",
+    stale_screen: str = "",
+    memories: list[str] | None = None,
+    budget: int = DEFAULT_CONTEXT_CHAR_BUDGET,
+) -> str | None:
+    """Junta perfil, invitado, resumen antiguo, pantalla y recuerdos. No incluye el turno."""
+    parts: list[str] = []
+    if profile.strip():
+        parts.append(profile.strip())
+    elif guest_note.strip():
+        parts.append(guest_note.strip())
+    if older_excerpt.strip():
+        parts.append(older_excerpt.strip())
+    if stale_screen.strip():
+        parts.append(
+            "Contexto de pantalla reciente, puede estar desfasado. "
+            "Úsalo solo si ayuda a responder:\n" + stale_screen.strip()
+        )
+    recalled = [item for item in (memories or []) if item.strip()]
+    if recalled:
+        parts.append("Recuerdos relevantes:\n" + "\n".join(recalled))
+    if not parts:
+        return None
+    return clip_extra("\n\n".join(parts), budget)
 
 
 def _attach_images(messages: list[ChatMessage], images: tuple[bytes, ...]) -> list[ChatMessage]:

@@ -87,6 +87,7 @@ class STTSettings(_Section):
 class PerceptionSettings(_Section):
     screen_observation_enabled: bool = False
     capture_interval_seconds: float = Field(default=2.0, gt=0)
+    capture_interval_max_seconds: float = Field(default=8.0, gt=0)
     analyze_on_significant_change: bool = True
     change_threshold: float = Field(default=0.04, gt=0, le=1)
     save_screenshots: bool = False
@@ -109,6 +110,8 @@ class MemorySettings(_Section):
     enabled: bool = True
     database_path: Path = Path("data/localcompanion.sqlite3")
     recent_message_limit: int = Field(default=20, gt=0)
+    context_char_budget: int = Field(default=6000, gt=0)
+    context_expiry_days: int = Field(default=14, gt=0)
 
 
 class BehaviorSettings(_Section):
@@ -140,6 +143,9 @@ class AvatarPosition(_Section):
 
 class DiscordSettings(_Section):
     enabled: bool = True
+    incoming_text_limit: int = Field(default=1500, gt=0)
+    rate_limit_count: int = Field(default=5, gt=0)
+    rate_limit_window_seconds: float = Field(default=60, gt=0)
 
 
 class AvatarSettings(_Section):

@@ -7,8 +7,8 @@ import logging
 from pathlib import Path
 
 from localcompanion.ai.conversation_manager import ConversationManager
-from localcompanion.ai.llamacpp_client import LlamaCppClient
 from localcompanion.ai.llm_client import LLMClient
+from localcompanion.ai.llm_factory import create_llm_client
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.ai.user_profile import load_owner_profile
 from localcompanion.avatar.portrait import PortraitReference
@@ -183,7 +183,7 @@ class Application:
         self.bus.start()
         self.state = StateManager(self.bus)
         self.scheduler = Scheduler(self.bus, is_paused=self._is_paused)
-        client = self._llm_client or LlamaCppClient(self.settings.llm)
+        client = self._llm_client or create_llm_client(self.settings.llm)
         prompts = PromptManager(
             load_prompt_fragments(
                 resource_path("config", "AIRI_SYSTEM_PROMPT.MD"),
@@ -196,6 +196,7 @@ class Application:
                 database,
                 enabled=memory_enabled,
                 recent_limit=self.settings.memory.recent_message_limit,
+                context_expiry_days=self.settings.memory.context_expiry_days,
             )
             stored = self.memory.preference("memory_enabled")
             if perception_state.memory_enabled is None and stored is not None:
@@ -230,6 +231,7 @@ class Application:
             persist_memory=self._persist_memory,
             show_owner_profile=self._show_owner_profile,
             memory_user_id=self._memory_user_id,
+            context_char_budget=self.settings.memory.context_char_budget,
         )
         if self.memory is not None:
             self.conversation.restore_messages(self.memory.recent_messages())
@@ -340,6 +342,8 @@ class Application:
                 contexts_dir=resource_path(str(self.settings.perception.contexts_dir)),
                 ocr_max_chars=self.settings.perception.ocr_max_chars,
                 jit_capture=self.settings.perception.jit_capture,
+                capture_interval_seconds=self.settings.perception.capture_interval_seconds,
+                capture_interval_max_seconds=self.settings.perception.capture_interval_max_seconds,
             )
             self.screen_watcher = watcher
             provider = ScreenImageProvider(
@@ -360,7 +364,7 @@ class Application:
             )
             self.scheduler.every(
                 "screen-watch",
-                self.settings.perception.capture_interval_seconds,
+                lambda: watcher.current_interval,
                 watcher.tick,
             )
         except Exception:
@@ -387,6 +391,12 @@ class Application:
             self.conversation.check_health,
             run_when_paused=True,
         )
+        self.scheduler.every(
+            "runtime-metrics",
+            60.0,
+            self._log_runtime_metrics,
+            run_when_paused=True,
+        )
         if self.identity is not None and self.bus is not None and self.conversation is not None:
             try:
                 self.discord = DiscordTextBot(
@@ -396,6 +406,9 @@ class Application:
                     is_paused=self._is_paused,
                     is_busy=lambda: self.conversation is not None and self.conversation.busy,
                     memory=self.memory,
+                    incoming_text_limit=self.settings.discord.incoming_text_limit,
+                    rate_limit_count=self.settings.discord.rate_limit_count,
+                    rate_limit_window_seconds=self.settings.discord.rate_limit_window_seconds,
                 )
                 self.discord.start()
             except Exception:
@@ -548,6 +561,7 @@ class Application:
             pending = _pending_own_tasks()
             if pending:
                 logger.warning("Tareas propias aún pendientes al apagar: %s", ", ".join(pending))
+            await self._log_runtime_metrics()
             logger.info("Aplicación apagada")
             shutdown_logging()
         finally:
@@ -573,6 +587,23 @@ class Application:
             return platform == "desktop" and user_id in {"local", "user_carlos"}
         return can_see_owner_profile(self.identity.resolve(platform, user_id))
 
+    async def _log_runtime_metrics(self) -> None:
+        pending = _pending_own_tasks()
+        queue = self.bus.pending if self.bus is not None else 0
+        llm = None if self.conversation is None else self.conversation.llm_available
+        logger.info(
+            "Métricas tareas=%s cola_bus=%s llm=%s",
+            len(pending),
+            queue,
+            llm,
+        )
+        try:
+            import psutil
+        except ImportError:
+            return
+        rss_mb = psutil.Process().memory_info().rss / (1024 * 1024)
+        logger.debug("Métricas ram_mb=%.1f", rss_mb)
+
     def _is_paused(self) -> bool:
         return self.state is not None and self.state.is_paused
 
@@ -593,6 +624,10 @@ _OWN_TASKS = {
     "voice-mouth",
     "speech-continuous",
     "behavior-idle",
+    "discord-text",
+    "discord-reply",
+    "discord-flush",
+    "ui-user-message",
 }
 
 

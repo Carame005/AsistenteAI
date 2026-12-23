@@ -130,6 +130,21 @@ async def _watcher(
     return bus, state, watcher, capture, engine, analyzer
 
 
+async def test_quiet_screen_stretches_capture_interval() -> None:
+    bus, _state, watcher, _capture, _ocr, _analyzer = await _watcher(
+        frames=[_frame(10), _frame(10), _frame(10)]
+    )
+    try:
+        await watcher.tick()
+        base = watcher.current_interval
+        await watcher.tick()
+        await watcher.tick()
+        assert watcher.current_interval > base
+        assert watcher.current_interval <= 8.0
+    finally:
+        await bus.close()
+
+
 async def test_minor_change_does_not_request_ocr() -> None:
     bus, _state, watcher, _capture, ocr, analyzer = await _watcher(frames=[_frame(10), _frame(11)])
     try:

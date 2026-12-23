@@ -9,7 +9,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BACKUP_KEEP = 5
 
 _MIGRATIONS: dict[int, str] = {
@@ -99,6 +99,8 @@ class Database:
                 self._add_memory_category()
             elif version == 3:
                 self._add_user_scope()
+            elif version == 4:
+                self._add_memory_expiry()
             else:
                 self._connection.executescript(_MIGRATIONS[version])
             self._connection.execute(f"PRAGMA user_version = {version}")
@@ -132,6 +134,9 @@ class Database:
             );
             """
         )
+
+    def _add_memory_expiry(self) -> None:
+        self._add_column("memories", "expires_at", "TEXT")
 
     def _add_column(self, table: str, column: str, definition: str) -> None:
         columns = {

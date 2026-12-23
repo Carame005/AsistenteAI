@@ -6,12 +6,19 @@ import asyncio
 from pathlib import Path
 
 from localcompanion.core.event_bus import EventBus
-from localcompanion.core.events import AIResponseCompleted, BaseEvent, EventType, UserMessage
+from localcompanion.core.events import (
+    AIResponseCompleted,
+    BaseEvent,
+    EventType,
+    StateChanged,
+    UserMessage,
+)
 from localcompanion.integrations.discord_policy import (
     DiscordAccess,
     IncomingDiscordMessage,
     accepts_message,
     clean_mention,
+    clip_incoming_text,
     ignore_reason,
     load_access,
     split_discord_text,
@@ -104,6 +111,8 @@ def test_clean_mention_and_split() -> None:
     assert clean_mention("<@7>  hola  airi", "7") == "hola airi"
     chunks = split_discord_text("a" * 10, limit=4)
     assert chunks == ["a" * 4, "a" * 4, "a" * 2]
+    assert clip_incoming_text("hola   airi") == "hola airi"
+    assert clip_incoming_text("abcdef", limit=4) == "abc…"
 
 
 def test_channel_file_ignores_invalid_ids(tmp_path: Path) -> None:
@@ -137,9 +146,12 @@ async def test_discord_reply_goes_back_to_the_channel(tmp_path: Path, monkeypatc
     bot.start()
     sent: list[str] = []
 
+    replied = asyncio.Event()
+
     class Channel:
         async def send(self, text: str) -> None:
             sent.append(text)
+            replied.set()
 
     bot._channels["100"] = Channel()
     try:
@@ -153,7 +165,8 @@ async def test_discord_reply_goes_back_to_the_channel(tmp_path: Path, monkeypatc
                 channel_id="100",
             )
         )
-        await asyncio.sleep(0)
+        async with asyncio.timeout(1):
+            await replied.wait()
         assert sent[0].startswith("respuesta")
         assert "acepto memoria" in sent[0]
         await bus.publish(
@@ -164,7 +177,7 @@ async def test_discord_reply_goes_back_to_the_channel(tmp_path: Path, monkeypatc
                 platform="desktop",
             )
         )
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.05)
         assert len(sent) == 1
     finally:
         await bot.close()
@@ -241,9 +254,107 @@ async def test_disabled_discord_does_not_reply(tmp_path: Path, monkeypatch) -> N
                 channel_id="100",
             )
         )
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.05)
         assert sent == []
         assert bot.enabled is False
+    finally:
+        await bot.close()
+        await bus.close()
+
+
+async def test_slow_discord_send_does_not_block_other_handlers(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("localcompanion.integrations.discord_text.bot_token", lambda: "")
+    bus = EventBus()
+    bus.start()
+    bot = DiscordTextBot(bus, IdentityStore(tmp_path / "users.json"))
+    bot.start()
+    release = asyncio.Event()
+    state_done = asyncio.Event()
+
+    class Channel:
+        async def send(self, text: str) -> None:
+            await release.wait()
+
+    async def on_state(event: BaseEvent) -> None:
+        state_done.set()
+
+    bot._channels["100"] = Channel()
+    bus.subscribe(EventType.STATE_CHANGED, on_state)
+    try:
+        await bus.publish(
+            AIResponseCompleted(
+                source="test",
+                request_id="1",
+                text="respuesta",
+                platform="discord",
+                user_id="42",
+                channel_id="100",
+            )
+        )
+        await bus.publish(StateChanged(source="test", previous="THINKING", current="IDLE"))
+        async with asyncio.timeout(1):
+            await state_done.wait()
+        assert not release.is_set()
+    finally:
+        release.set()
+        await bot.close()
+        await bus.close()
+
+
+async def test_discord_queue_keeps_a_limit_and_latest_per_user(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("localcompanion.integrations.discord_text.bot_token", lambda: "")
+    bus = EventBus()
+    bus.start()
+    bot = DiscordTextBot(
+        bus,
+        IdentityStore(tmp_path / "users.json"),
+        is_busy=lambda: True,
+    )
+    bot.start()
+    try:
+        for index in range(10):
+            bot._enqueue(
+                UserMessage(
+                    source="discord",
+                    text=f"msg {index}",
+                    platform="discord",
+                    user_id=str(index),
+                    channel_id="100",
+                )
+            )
+        bot._enqueue(
+            UserMessage(
+                source="discord",
+                text="nuevo",
+                platform="discord",
+                user_id="9",
+                channel_id="100",
+            )
+        )
+        assert len(bot._queue) == 8
+        assert bot._queue[-1].text == "nuevo"
+        assert sum(1 for item in bot._queue if item.user_id == "9") == 1
+    finally:
+        await bot.close()
+        await bus.close()
+
+
+async def test_rate_limit_blocks_extra_mentions(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("localcompanion.integrations.discord_text.bot_token", lambda: "")
+    bus = EventBus()
+    bus.start()
+    bot = DiscordTextBot(
+        bus,
+        IdentityStore(tmp_path / "users.json"),
+        rate_limit_count=2,
+        rate_limit_window_seconds=60,
+    )
+    bot.start()
+    try:
+        assert bot._rate_limited("42") is False
+        assert bot._rate_limited("42") is False
+        assert bot._rate_limited("42") is True
+        assert bot._rate_limited("99") is False
     finally:
         await bot.close()
         await bus.close()

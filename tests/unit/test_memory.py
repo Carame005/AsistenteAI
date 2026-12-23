@@ -110,3 +110,50 @@ def test_auto_extract_requires_consent_and_updates_duplicate(tmp_path: Path) -> 
     texts = [record.content for record in reopened.list_memories()]
     reopened.close()
     assert texts == ["un juego de plataformas 2D"]
+
+
+def test_expired_inference_is_not_recalled(tmp_path: Path) -> None:
+    memory = _manager(tmp_path / "memory.sqlite3")
+    record = memory.add_memory(
+        "Quizá usa Godot en el proyecto",
+        kind="inferencia",
+        category="proyecto",
+    )
+    memory.add_memory("El proyecto usa SQLite", kind="hecho", category="proyecto")
+    memory._db.connection.execute(
+        "UPDATE memories SET expires_at = '2000-01-01 00:00:00' WHERE id = ?",
+        (record.id,),
+    )
+    memory._db.connection.commit()
+    recalled = memory.relevant("proyecto Godot SQLite")
+    listed = memory.list_memories()
+    memory.close()
+    assert recalled == ["[proyecto/hecho] El proyecto usa SQLite"]
+    assert len(listed) == 2
+
+
+def test_confirmed_fact_does_not_receive_expiry(tmp_path: Path) -> None:
+    memory = _manager(tmp_path / "memory.sqlite3")
+    record = memory.add_memory("Prefiere respuestas cortas", kind="hecho", category="preferencia")
+    memory.close()
+    assert record.expires_at is None
+
+
+def test_relevant_prefers_confirmed_fact_on_same_overlap(tmp_path: Path) -> None:
+    memory = _manager(tmp_path / "memory.sqlite3")
+    memory.add_memory("El proyecto usa Godot", kind="inferencia", category="proyecto")
+    memory.add_memory("El proyecto usa Godot ahora", kind="hecho", category="proyecto")
+    recalled = memory.relevant("proyecto Godot", limit=1)
+    memory.close()
+    assert recalled == ["[proyecto/hecho] El proyecto usa Godot ahora"]
+
+
+def test_older_excerpt_appears_only_beyond_recent_window(tmp_path: Path) -> None:
+    memory = _manager(tmp_path / "memory.sqlite3", limit=2)
+    memory.add_message("user", "hablamos de Blender")
+    memory.add_message("assistant", "vale")
+    memory.add_message("user", "ahora otra cosa")
+    excerpt = memory.older_excerpt()
+    memory.close()
+    assert "Blender" in excerpt
+    assert "ahora otra cosa" not in excerpt

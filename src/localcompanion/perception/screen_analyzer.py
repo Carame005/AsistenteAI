@@ -61,11 +61,17 @@ class ScreenAnalyzer:
             await self._state.set_state(AppState.OBSERVING, reason="screen_analysis")
             entered = True
         await self._bus.publish(ScreenAnalysisRequested(source="screen_analyzer", reason=reason))
+        started = time.perf_counter()
         try:
             text = await self._ocr.recognize(image)
         except Exception:
             logger.exception("Fallo del OCR")
             text = ""
+        logger.info(
+            "Percepción análisis latencia_ms=%.1f motivo=%s",
+            (time.perf_counter() - started) * 1000,
+            reason,
+        )
         if not self._still_allowed():
             self.clear_frame()
             logger.debug("Resumen de pantalla descartado: la observación se detuvo")

@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 
 CHANNELS_PATH = Path("data/discord_channels.json")
 DISCORD_LIMIT = 2000
+INCOMING_TEXT_LIMIT = 1500
+RATE_LIMIT_COUNT = 5
+RATE_LIMIT_WINDOW_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,13 @@ def consent_command(text: str) -> str:
     if normalized in {"borra mi memoria", "borra mi memoria por favor"}:
         return "forget"
     return ""
+
+
+def clip_incoming_text(text: str, limit: int = INCOMING_TEXT_LIMIT) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1].rstrip() + "…"
 
 
 def split_discord_text(text: str, limit: int = DISCORD_LIMIT) -> list[str]:

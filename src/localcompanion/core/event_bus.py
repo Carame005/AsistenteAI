@@ -34,6 +34,10 @@ class EventBus:
     def closed(self) -> bool:
         return self._closed
 
+    @property
+    def pending(self) -> int:
+        return self._queue.qsize()
+
     def start(self) -> None:
         if self._dispatcher is not None and not self._dispatcher.done():
             logger.debug("EventBus ya estaba en marcha")
@@ -138,6 +142,8 @@ class EventBus:
             event.event_id,
             len(handlers),
         )
+        # Los handlers se invocan en orden y deben devolver el control enseguida:
+        # el I/O de red o de disco va en una tarea propia, no dentro del despacho.
         for handler in handlers:
             started = time.perf_counter()
             name = _handler_name(handler)

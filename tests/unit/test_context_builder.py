@@ -1,6 +1,11 @@
 """Pruebas del constructor de contexto."""
 
-from localcompanion.ai.context_builder import SPONTANEOUS_MARK, ContextBuilder
+from localcompanion.ai.context_builder import (
+    SPONTANEOUS_MARK,
+    ContextBuilder,
+    clip_extra,
+    compose_turn_extra,
+)
 
 
 def test_window_keeps_recent_messages_in_order() -> None:
@@ -75,3 +80,26 @@ def test_spontaneous_comments_keep_alternating_without_user_messages() -> None:
     assert "comentario 0" in [item.content for item in built]
     assert "comentario 5" in [item.content for item in built]
     assert built[-1].content == "Iniciativa autónoma."
+
+
+def test_session_history_is_capped() -> None:
+    context = ContextBuilder(recent_message_limit=3)
+    for index in range(10):
+        context.add("user", f"u{index}")
+        context.add("assistant", f"a{index}")
+    assert len(context.messages) == 6
+    assert context.messages[0].content == "u7"
+
+
+def test_extra_budget_does_not_drop_the_user_turn() -> None:
+    extra = compose_turn_extra(
+        profile="Perfil " + ("x" * 80),
+        memories=["recuerdo largo " + ("y" * 80)],
+        budget=40,
+    )
+    assert extra is not None
+    assert extra.endswith("…")
+    context = ContextBuilder(recent_message_limit=4)
+    built = context.build("sistema", extra, final_user="pregunta del usuario")
+    assert built[-1].content == "pregunta del usuario"
+    assert clip_extra("corto", 40) == "corto"

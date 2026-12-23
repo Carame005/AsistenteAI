@@ -129,6 +129,53 @@ async def test_full_queue_drops_event(caplog) -> None:
         await bus.close()
 
 
+async def test_queued_handler_lets_the_next_event_through(bus: EventBus) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    later = asyncio.Event()
+
+    async def enqueue_io(event: BaseEvent) -> None:
+        started.set()
+
+        async def slow_io() -> None:
+            await release.wait()
+
+        asyncio.create_task(slow_io())
+
+    async def on_later(event: BaseEvent) -> None:
+        later.set()
+
+    bus.subscribe(EventType.STATE_CHANGED, enqueue_io)
+    bus.subscribe(EventType.STATE_CHANGED, on_later)
+    await bus.publish(_state_event())
+    async with asyncio.timeout(1):
+        await started.wait()
+        await later.wait()
+    assert not release.is_set()
+    release.set()
+
+
+async def test_pending_counts_events_waiting_in_the_queue() -> None:
+    bus = EventBus(maxsize=8)
+    bus.start()
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def blocker(event: BaseEvent) -> None:
+        entered.set()
+        await gate.wait()
+
+    bus.subscribe(EventType.STATE_CHANGED, blocker)
+    try:
+        await bus.publish(_state_event())
+        await entered.wait()
+        await bus.publish(_state_event())
+        assert bus.pending >= 1
+    finally:
+        gate.set()
+        await bus.close()
+
+
 async def test_close_stops_accepting_events() -> None:
     bus = EventBus()
     bus.start()

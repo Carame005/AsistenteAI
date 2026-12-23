@@ -913,6 +913,66 @@ def test_conversation_manager_does_not_import_perception() -> None:
     assert not any(name.startswith("localcompanion.perception") for name in imported)
 
 
+async def test_llm_disconnect_mid_turn_keeps_pending_message() -> None:
+    client = FakeLLMClient(["[happy] a medias", " no llega"])
+    client.error_after_chunk = unavailable()
+    bus, state, manager = await _ready(client)
+    failed = asyncio.Event()
+
+    async def on_error(event: BaseEvent) -> None:
+        failed.set()
+
+    bus.subscribe(EventType.ERROR_OCCURRED, on_error)
+    try:
+        await bus.publish(UserMessage(source="test", text="hola"))
+        async with asyncio.timeout(1):
+            await failed.wait()
+        assert manager.pending_text == "hola"
+        assert state.state is AppState.IDLE
+        assert client.calls == 1
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_desktop_message_waits_while_discord_turn_runs() -> None:
+    client = FakeLLMClient(hang=True)
+    bus, _state, manager = await _ready(client)
+    completed: list[AIResponseCompleted] = []
+    desktop_done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        assert isinstance(event, AIResponseCompleted)
+        completed.append(event)
+        if event.platform == "desktop" and not event.cancelled:
+            desktop_done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(
+            UserMessage(
+                source="discord",
+                text="hola discord",
+                platform="discord",
+                user_id="42",
+                channel_id="100",
+            )
+        )
+        await client.started.wait()
+        await bus.publish(UserMessage(source="test", text="hola escritorio"))
+        client.hang = False
+        client.chunks = ["[happy] Aquí"]
+        await manager.cancel()
+        async with asyncio.timeout(1):
+            await desktop_done.wait()
+        platforms = [item.platform for item in completed if not item.cancelled]
+        assert "desktop" in platforms
+        assert any(item.content == "hola escritorio" for item in manager.context.messages)
+    finally:
+        await manager.close()
+        await bus.close()
+
+
 def test_restore_messages_skips_empty() -> None:
     manager = ConversationManager(
         EventBus(),

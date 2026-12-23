@@ -26,6 +26,9 @@ def test_memories_stay_with_their_user(tmp_path: Path) -> None:
         ]
         assert memory.recent_messages() == [("user", "hola escritorio")]
         assert [record.content for record in memory.list_memories()] == ["Carlos usa Godot"]
+        memory.add_memory("Luis usa Unity", user_id="user_discord_8")
+        assert memory.relevant("Unity", user_id="user_discord_7") == []
+        assert memory.relevant("Blender", user_id="user_discord_8") == []
     finally:
         memory.close()
 

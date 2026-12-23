@@ -56,6 +56,7 @@ stt:
 perception:
   screen_observation_enabled: false
   capture_interval_seconds: 2.0
+  capture_interval_max_seconds: 8.0
   analyze_on_significant_change: true
   change_threshold: 0.04
   save_screenshots: false
@@ -77,6 +78,8 @@ memory:
   enabled: true
   database_path: data/localcompanion.sqlite3
   recent_message_limit: 20
+  context_char_budget: 6000
+  context_expiry_days: 14
 
 behavior:
   autonomous_actions_enabled: false
@@ -93,6 +96,9 @@ behavior:
 
 discord:
   enabled: true
+  incoming_text_limit: 1500
+  rate_limit_count: 5
+  rate_limit_window_seconds: 60
 
 avatar:
   enabled: true

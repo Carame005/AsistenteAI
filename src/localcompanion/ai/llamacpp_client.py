@@ -110,6 +110,7 @@ class LlamaCppClient(LLMClient):
             finish,
             private(text),
         )
+        logger.info("LLM generate request_id=%s latencia_ms=%.1f", request_id, elapsed_ms)
         return LLMResult(text=text, finish_reason=finish)
 
     async def stream(
@@ -173,6 +174,11 @@ class LlamaCppClient(LLMClient):
                 chunks,
                 self.last_finish_reason,
                 reasoned,
+            )
+            logger.info(
+                "LLM stream request_id=%s latencia_ms=%.1f",
+                request_id,
+                elapsed_ms,
             )
 
     async def aclose(self) -> None:

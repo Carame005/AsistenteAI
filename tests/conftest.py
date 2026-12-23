@@ -15,6 +15,12 @@ from localcompanion.core.config import LoggingSettings
 from localcompanion.core.logging_setup import setup_logging, shutdown_logging
 
 
+@pytest.fixture(autouse=True)
+def _no_live_discord(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Las pruebas no abren el bot real aunque haya un token en el equipo."""
+    monkeypatch.setattr("localcompanion.integrations.discord_text.bot_token", lambda: "")
+
+
 @pytest.fixture
 def log_settings(tmp_path: Path) -> LoggingSettings:
     return LoggingSettings(

@@ -58,3 +58,18 @@ def test_provider_skips_old_black_and_disabled_frames(qtbot) -> None:
     encoded = _provider(analyzer).latest()
     assert encoded is not None
     assert encoded[:2] == b"\xff\xd8"
+
+
+def test_identical_frame_is_skipped_unless_forced(qtbot) -> None:
+    analyzer = ScreenAnalyzer.__new__(ScreenAnalyzer)
+    analyzer.last_frame = _frame(90)
+    analyzer.last_frame_at = time.monotonic()
+    provider = _provider(analyzer)
+    first = provider.latest(force=False)
+    second = provider.latest(force=False)
+    skipped = provider.last_skip_reason
+    forced = provider.latest(force=True)
+    assert first is not None
+    assert second is None
+    assert skipped == "identica"
+    assert forced is not None

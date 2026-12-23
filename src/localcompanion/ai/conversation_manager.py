@@ -9,10 +9,16 @@ import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from localcompanion.ai.context_builder import ContextBuilder
+from localcompanion.ai.context_builder import (
+    DEFAULT_CONTEXT_CHAR_BUDGET,
+    ContextBuilder,
+    clip_extra,
+    compose_turn_extra,
+)
 from localcompanion.ai.llm_client import (
     ChatMessage,
     GenerationParams,
@@ -69,6 +75,16 @@ _IMAGE_STATUSES = {400, 415, 422, 500}
 _IMAGE_MARKERS = ("image", "vision", "multimodal", "mmproj", "image_url")
 
 
+@dataclass(frozen=True)
+class _HeldDesktopTurn:
+    """Un único mensaje de escritorio espera si el LLM atiende otro turno."""
+
+    text: str
+    spoken: bool
+    message_type: str
+    source: str
+
+
 class ConversationManager:
     """Recibe mensajes, consulta al LLM y publica la respuesta."""
 
@@ -83,7 +99,7 @@ class ConversationManager:
         prompt_manager: PromptManager | None = None,
         parser: ResponseParser | None = None,
         memory: ConversationMemory | None = None,
-        screen_image: Callable[[], bytes | None] | None = None,
+        screen_image: Callable[..., bytes | None] | None = None,
         identity_image: Callable[[], bytes | None] | None = None,
         vision_retry_seconds: float = 300,
         refresh_observation: Callable[[], Awaitable[ObservationView | None]] | None = None,
@@ -95,6 +111,7 @@ class ConversationManager:
         show_owner_profile: Callable[[str, str], bool] | None = None,
         memory_user_id: Callable[[str, str], str] | None = None,
         stale_window_grace_seconds: float = _STALE_WINDOW_GRACE_SECONDS,
+        context_char_budget: int = DEFAULT_CONTEXT_CHAR_BUDGET,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -141,8 +158,10 @@ class ConversationManager:
         self._persist_memory = persist_memory
         self._show_owner_profile = show_owner_profile
         self._memory_user_id = memory_user_id
+        self._held_desktop: _HeldDesktopTurn | None = None
+        self._context_char_budget = context_char_budget
 
-    def set_screen_image(self, screen_image: Callable[[], bytes | None] | None) -> None:
+    def set_screen_image(self, screen_image: Callable[..., bytes | None] | None) -> None:
         self._screen_image = screen_image
 
     def set_identity_image(self, identity_image: Callable[[], bytes | None] | None) -> None:
@@ -216,6 +235,7 @@ class ConversationManager:
 
     async def close(self) -> None:
         self._closed = True
+        self._held_desktop = None
         self._bus.unsubscribe(EventType.USER_MESSAGE, self._on_user_message)
         self._bus.unsubscribe(EventType.SCREEN_ANALYSIS_COMPLETED, self._on_screen)
         await self.cancel()
@@ -275,7 +295,7 @@ class ConversationManager:
         if self._task is not None and not self._task.done():
             logger.debug("Comentario autónomo omitido: hay un turno en curso")
             return False
-        if self._pending_text is not None:
+        if self._pending_text is not None or self._held_desktop is not None:
             logger.debug("Comentario autónomo omitido: hay un mensaje pendiente")
             return False
         self._spontaneous = True
@@ -320,9 +340,22 @@ class ConversationManager:
             if self._spontaneous:
                 logger.info("El mensaje del usuario sustituye al comentario autónomo")
                 await self.cancel()
+            elif event.platform == "desktop":
+                spoken = event.message_type == "voice" or event.source == "speech_input"
+                self._held_desktop = _HeldDesktopTurn(
+                    text=text,
+                    spoken=spoken,
+                    message_type=event.message_type,
+                    source=event.source,
+                )
+                logger.info("Mensaje de escritorio en espera: hay un turno en curso")
+                return
             else:
                 logger.warning("Mensaje ignorado: ya hay una respuesta en curso")
                 return
+        self._start_user_turn(event, text)
+
+    def _start_user_turn(self, event: UserMessage, text: str) -> None:
         logger.debug("Turno de usuario recibido texto=%s", private(text))
         self._spontaneous = False
         self._speech_guard_window = None
@@ -336,6 +369,27 @@ class ConversationManager:
         self._task = asyncio.create_task(
             self._run_turn(text, add_user=True, spoken=spoken),
             name="conversation",
+        )
+
+    def _release_held_desktop(self) -> None:
+        held = self._held_desktop
+        if held is None or self._closed:
+            return
+        current = asyncio.current_task()
+        if self._task is not None and not self._task.done() and self._task is not current:
+            return
+        self._held_desktop = None
+        logger.info("Se atiende el mensaje de escritorio que estaba en espera")
+        self._start_user_turn(
+            UserMessage(
+                source=held.source,
+                text=held.text,
+                platform="desktop",
+                user_id="local",
+                channel_id="desktop",
+                message_type="voice" if held.spoken else "text",
+            ),
+            held.text,
         )
 
     async def _run_turn(
@@ -384,10 +438,11 @@ class ConversationManager:
                 extra = (
                     snapshot.prompt_text() if not extra else f"{snapshot.prompt_text()}\n\n{extra}"
                 )
+            extra = clip_extra(extra, self._context_char_budget)
             if (spontaneous and kind == "CONVERSATION") or self._origin_platform != "desktop":
                 image = None
             else:
-                image = self._image_for_turn(request_id)
+                image = self._image_for_turn(request_id, force=not spontaneous)
             final_user = None
             support = snapshot.summary if snapshot is not None else text
             if spontaneous:
@@ -534,6 +589,7 @@ class ConversationManager:
             self._snapshot = None
             if self._state.state is AppState.THINKING:
                 await self._state.set_state(AppState.IDLE, reason="turn_finished")
+            self._release_held_desktop()
 
     def _history(self) -> ContextBuilder:
         if self._origin_platform == "desktop":
@@ -647,13 +703,16 @@ class ConversationManager:
             return min(self._settings.max_tokens, self._observation_max_tokens)
         return self._settings.max_tokens
 
-    def _image_for_turn(self, request_id: str) -> bytes | None:
+    def _image_for_turn(self, request_id: str, *, force: bool = True) -> bytes | None:
         self._expire_vision_pause()
         if not self._vision_available or self._screen_image is None:
             logger.debug("Turno request_id=%s imagen=no motivo=sin_vision", request_id)
             return None
         try:
-            image = self._screen_image()
+            try:
+                image = self._screen_image(force=force)
+            except TypeError:
+                image = self._screen_image()
         except Exception:
             logger.debug("No se pudo obtener la imagen de pantalla", exc_info=True)
             logger.debug("Turno request_id=%s imagen=no motivo=sin_frame", request_id)
@@ -845,33 +904,39 @@ class ConversationManager:
         return parts
 
     def _turn_context(self, user_text: str) -> str | None:
-        parts: list[str] = []
         profile = self._profile_for_turn()
-        if profile:
-            parts.append(profile)
-        elif self._origin_platform != "desktop":
+        guest_note = ""
+        if not profile and self._origin_platform != "desktop":
             name = self._origin_display_name.strip() or "esta persona"
-            parts.append(
+            guest_note = (
                 f"Hablas con {name}. No reveles datos de otras personas ni del propietario."
             )
+        stale_screen = ""
         if (
             self._origin_platform == "desktop"
             and self.screen_summary
             and user_text
             and self._snapshot is None
         ):
-            parts.append(
-                "Contexto de pantalla reciente, puede estar desfasado. "
-                "Úsalo solo si ayuda a responder:\n" + self.screen_summary
-            )
+            stale_screen = self.screen_summary
+        memories: list[str] = []
+        older = ""
         memory = self._memory
         if memory is not None and self._can_recall():
-            recalled = memory.relevant(user_text, user_id=self._memory_scope())
-            if recalled:
-                parts.append("Recuerdos relevantes:\n" + "\n".join(recalled))
-        if not parts:
-            return None
-        return "\n\n".join(parts)
+            memories = memory.relevant(user_text, user_id=self._memory_scope())
+            excerpt = getattr(memory, "older_excerpt", None)
+            if callable(excerpt) and self._origin_platform == "desktop":
+                older = str(
+                    excerpt(user_id=self._memory_scope(), platform=self._origin_platform) or ""
+                )
+        return compose_turn_extra(
+            profile=profile,
+            guest_note=guest_note,
+            older_excerpt=older,
+            stale_screen=stale_screen,
+            memories=memories,
+            budget=self._context_char_budget,
+        )
 
 
 def _spontaneous_instruction(

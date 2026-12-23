@@ -56,6 +56,8 @@ def _config(tmp_path: Path, *, broken: bool = False) -> Path:
                 "  event_cooldown_seconds: 0",
                 "  user_activity_grace_seconds: 0",
                 "  min_summary_change: 0.1",
+                "discord:",
+                "  enabled: false",
                 "",
             ]
         ),

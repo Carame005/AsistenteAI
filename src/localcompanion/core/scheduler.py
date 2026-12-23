@@ -27,7 +27,7 @@ class Scheduler:
     def every(
         self,
         name: str,
-        interval: float,
+        interval: float | Callable[[], float],
         coro_fn: Job,
         *,
         run_when_paused: bool = False,
@@ -37,14 +37,15 @@ class Scheduler:
         logger.debug(
             "Job periódico registrado name=%s interval=%s run_when_paused=%s",
             name,
-            interval,
+            interval if isinstance(interval, float | int) else "adaptativo",
             run_when_paused,
         )
 
         async def loop() -> None:
             try:
                 while True:
-                    await asyncio.sleep(interval)
+                    wait = interval() if callable(interval) else interval
+                    await asyncio.sleep(max(0.0, float(wait)))
                     if self._is_paused() and not run_when_paused:
                         logger.debug("Job %s omitido: aplicación en pausa", name)
                         continue

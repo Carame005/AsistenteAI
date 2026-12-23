@@ -67,6 +67,8 @@ class ScreenWatcher:
         ocr_max_chars: int = 1200,
         jit_capture: bool = True,
         monitor_rect: Callable[[], Rect | None] | None = None,
+        capture_interval_seconds: float = 2.0,
+        capture_interval_max_seconds: float = 8.0,
     ) -> None:
         self._bus = bus
         self._capture = capture
@@ -92,6 +94,9 @@ class ScreenWatcher:
         self._monitor_rect = monitor_rect or _primary_monitor_rect
         self._lock = asyncio.Lock()
         self.captures = 0
+        self._base_interval = max(0.1, capture_interval_seconds)
+        self._max_interval = max(self._base_interval, capture_interval_max_seconds)
+        self._interval = self._base_interval
 
     def still_allowed(self) -> bool:
         return self.enabled and not self._is_paused()
@@ -101,6 +106,10 @@ class ScreenWatcher:
         if window.pid and window.pid == os.getpid() and self._last_external is not None:
             return self._last_external
         return window
+
+    @property
+    def current_interval(self) -> float:
+        return self._interval
 
     async def tick(self) -> None:
         async with self._lock:
@@ -120,16 +129,16 @@ class ScreenWatcher:
             return
         window = self._windows.read()
         if window.pid and window.pid == os.getpid():
-            frame = self._grab(window, own_foreground=True)
-            self._store_masked(frame)
+            frame = await self._capture_masked(window, own_foreground=True)
+            self._analyzer.store_frame(frame)
             self.captures += 1
             logger.debug("Ventana propia en primer plano; solo se actualiza el frame")
             return
         if is_excluded(window, self.excluded_applications):
             logger.debug("Ventana excluida; no se captura")
             return
-        frame = self._grab(window, own_foreground=False)
-        self._store_masked(frame)
+        frame = await self._capture_masked(window, own_foreground=False)
+        self._analyzer.store_frame(frame)
         self.captures += 1
         self._last_external = window
         if self.save_screenshots:
@@ -151,6 +160,10 @@ class ScreenWatcher:
         should_analyze = (
             app_changed or (significant and self.analyze_on_significant_change) or periodic
         )
+        if app_changed or significant:
+            self._interval = self._base_interval
+        else:
+            self._interval = min(self._max_interval, self._interval * 1.5)
         if not should_analyze:
             logger.debug("Cambio menor; no se analiza score=%.4f", score)
             return
@@ -179,8 +192,8 @@ class ScreenWatcher:
             return None
         else:
             self._last_external = window
-        frame = self._grab(window, own_foreground=own_foreground)
-        self._store_masked(frame)
+        frame = await self._capture_masked(window, own_foreground=own_foreground)
+        self._analyzer.store_frame(frame)
         self.captures += 1
         try:
             text = await self._analyzer.recognize(frame)
@@ -225,11 +238,19 @@ class ScreenWatcher:
             region = usable_rect(window.rect)
         return np.array(self._capture.capture(region), copy=True)
 
-    def _store_masked(self, frame: np.ndarray) -> None:
+    def _capture_masked_sync(self, window: WindowInfo, *, own_foreground: bool) -> np.ndarray:
+        frame = self._grab(window, own_foreground=own_foreground)
         rects = self._own_rects()
         mask_regions(frame, rects, getattr(self._capture, "origin", (0, 0)))
         logger.debug("Ventanas propias tapadas=%s", len(rects))
-        self._analyzer.store_frame(frame)
+        return frame
+
+    async def _capture_masked(self, window: WindowInfo, *, own_foreground: bool) -> np.ndarray:
+        return await asyncio.to_thread(
+            self._capture_masked_sync,
+            window,
+            own_foreground=own_foreground,
+        )
 
     def _periodic_due(self) -> bool:
         if self.force_analysis_seconds <= 0 or self._last_analyzed_at is None:

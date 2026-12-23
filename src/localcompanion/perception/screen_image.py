@@ -10,6 +10,7 @@ import numpy as np
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
 from PySide6.QtGui import QImage
 
+from localcompanion.perception.change_detector import ChangeDetector
 from localcompanion.perception.screen_analyzer import ScreenAnalyzer
 
 logger = logging.getLogger(__name__)
@@ -59,8 +60,9 @@ class ScreenImageProvider:
         self._still_allowed = still_allowed
         self.last_age_ms: int | None = None
         self.last_skip_reason: str | None = None
+        self._last_sent: np.ndarray | None = None
 
-    def latest(self) -> bytes | None:
+    def latest(self, *, force: bool = True) -> bytes | None:
         self.last_age_ms = None
         self.last_skip_reason = None
         if not self.enabled or not self._still_allowed():
@@ -81,9 +83,22 @@ class ScreenImageProvider:
             self.last_skip_reason = "negra"
             logger.debug("Captura casi negra; no se envía imagen")
             return None
+        if not force and self._last_sent is not None and _nearly_identical(self._last_sent, frame):
+            self.last_skip_reason = "identica"
+            logger.debug("Captura casi idéntica; no se reenvía")
+            return None
         try:
-            return encode_jpeg(frame, self._max_side)
+            encoded = encode_jpeg(frame, self._max_side)
+            self._last_sent = np.array(frame, copy=True)
+            return encoded
         except Exception:
             self.last_skip_reason = "sin_frame"
             logger.debug("No se pudo preparar la imagen de pantalla", exc_info=True)
             return None
+
+
+def _nearly_identical(previous: np.ndarray, current: np.ndarray) -> bool:
+    detector = ChangeDetector(0.02)
+    detector.score(previous)
+    score = detector.score(current)
+    return score < 0.02

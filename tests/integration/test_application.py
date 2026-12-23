@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from fakes import FakeLLMClient
 from localcompanion.core.application import Application
 from localcompanion.core.state_manager import AppState
 
 _MAIN_PATH = Path(__file__).resolve().parents[2] / "main.py"
 
 
-def _write_config(tmp_path: Path) -> Path:
+def _write_config(tmp_path: Path, *, discord_enabled: bool = False) -> Path:
     config = tmp_path / "settings.yaml"
     log_path = (tmp_path / "app.log").as_posix()
     config.write_text(
@@ -27,6 +28,8 @@ def _write_config(tmp_path: Path) -> Path:
                 f"  database_path: {(tmp_path / 'memory.sqlite3').as_posix()}",
                 "perception:",
                 "  screen_observation_enabled: false",
+                "discord:",
+                f"  enabled: {'true' if discord_enabled else 'false'}",
                 "",
             ]
         ),
@@ -63,6 +66,7 @@ def _leftovers() -> list[asyncio.Task[object]]:
     names = {
         "event-bus",
         "conversation",
+        "conversation-stale",
         "emotion-decay",
         "emotion-talking",
         "voice-synth",
@@ -70,13 +74,39 @@ def _leftovers() -> list[asyncio.Task[object]]:
         "voice-mouth",
         "speech-continuous",
         "behavior-idle",
+        "discord-text",
+        "discord-reply",
+        "discord-flush",
+        "ui-user-message",
     }
     return [
         task
         for task in asyncio.all_tasks()
-        if not task.done()
-        and (task.get_name() in names or task.get_name().startswith("job:"))
+        if not task.done() and (task.get_name() in names or task.get_name().startswith("job:"))
     ]
+
+
+async def test_shutdown_cancels_an_active_discord_bot(tmp_path: Path, monkeypatch) -> None:
+    from localcompanion.integrations.discord_text import DiscordTextBot
+
+    monkeypatch.setattr(
+        "localcompanion.integrations.discord_text.bot_token",
+        lambda: "token-de-prueba",
+    )
+
+    async def hang(self: DiscordTextBot) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(DiscordTextBot, "_run", hang)
+    app = Application(_write_config(tmp_path, discord_enabled=True), llm_client=FakeLLMClient())
+    await app.start()
+    names = {task.get_name() for task in asyncio.all_tasks() if not task.done()}
+    assert "discord-text" in names
+    await app.shutdown()
+    assert _leftovers() == []
+    log_text = (tmp_path / "app.log").read_text(encoding="utf-8")
+    assert "Métricas tareas=" in log_text
+    assert "Aplicación apagada" in log_text
 
 
 async def test_shutdown_finishes_with_a_hung_turn(tmp_path: Path) -> None:

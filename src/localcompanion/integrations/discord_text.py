@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import deque
+import time
+from collections import defaultdict, deque
 from collections.abc import Callable
+from typing import Protocol
 
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.events import (
@@ -13,22 +15,38 @@ from localcompanion.core.events import (
     BaseEvent,
     ErrorOccurred,
     EventType,
+    StateChanged,
     UserMessage,
 )
 from localcompanion.core.logging_setup import private
 from localcompanion.integrations.discord_policy import (
     IncomingDiscordMessage,
     clean_mention,
+    clip_incoming_text,
     consent_command,
     ignore_reason,
     load_access,
     split_discord_text,
 )
-from localcompanion.memory.memory_manager import MemoryManager
 from localcompanion.users.identity import IdentityStore
 from localcompanion.users.secrets import bot_token
 
 logger = logging.getLogger("localcompanion.discord")
+
+QUEUE_LIMIT = 8
+_RECONNECT_CAP_SECONDS = 30.0
+
+
+class DiscordMemory(Protocol):
+    """Memoria que el bot usa para consentimiento. No abre la conversación."""
+
+    def save_profile(self, user_id: str, display_name: str) -> None: ...
+
+    def set_consent(self, user_id: str, granted: bool) -> None: ...
+
+    def has_consent(self, user_id: str) -> bool: ...
+
+    def forget_user(self, user_id: str) -> None: ...
 
 
 class DiscordTextBot:
@@ -42,7 +60,10 @@ class DiscordTextBot:
         enabled: bool = True,
         is_paused: Callable[[], bool] | None = None,
         is_busy: Callable[[], bool] | None = None,
-        memory: MemoryManager | None = None,
+        memory: DiscordMemory | None = None,
+        incoming_text_limit: int = 1500,
+        rate_limit_count: int = 5,
+        rate_limit_window_seconds: float = 60.0,
     ) -> None:
         self._bus = bus
         self._identity = identity
@@ -50,14 +71,21 @@ class DiscordTextBot:
         self._is_paused = is_paused or (lambda: False)
         self._is_busy = is_busy or (lambda: False)
         self._memory = memory
+        self._incoming_text_limit = incoming_text_limit
+        self._rate_limit_count = rate_limit_count
+        self._rate_limit_window_seconds = rate_limit_window_seconds
+        self._rate_hits: dict[str, deque[float]] = defaultdict(deque)
         self._noticed: set[str] = set()
         self._client = None
         self._task: asyncio.Task[None] | None = None
         self._channels: dict[str, object] = {}
         self._queue: deque[UserMessage] = deque()
+        self._replies: deque[AIResponseCompleted] = deque()
+        self._reply_task: asyncio.Task[None] | None = None
         self._closed = False
         self._subscribed = False
         self._lock = asyncio.Lock()
+        self._wake = asyncio.Event()
 
     @property
     def enabled(self) -> bool:
@@ -67,6 +95,7 @@ class DiscordTextBot:
         if not self._subscribed:
             self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
             self._bus.subscribe(EventType.ERROR_OCCURRED, self._on_error)
+            self._bus.subscribe(EventType.STATE_CHANGED, self._on_state)
             self._subscribed = True
         if not self._enabled:
             logger.info("Discord desactivado")
@@ -81,6 +110,9 @@ class DiscordTextBot:
             self._enabled = enabled
             if not enabled:
                 self._queue.clear()
+                self._replies.clear()
+                self._wake.set()
+                await self._stop_replies()
                 await self._stop_client()
                 logger.info("Discord apagado desde la ventana")
                 return
@@ -91,10 +123,14 @@ class DiscordTextBot:
         self._closed = True
         self._enabled = False
         self._queue.clear()
+        self._replies.clear()
+        self._wake.set()
         if self._subscribed:
             self._bus.unsubscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
             self._bus.unsubscribe(EventType.ERROR_OCCURRED, self._on_error)
+            self._bus.unsubscribe(EventType.STATE_CHANGED, self._on_state)
             self._subscribed = False
+        await self._stop_replies()
         await self._stop_client()
         logger.info("Bot de Discord cerrado")
 
@@ -106,6 +142,7 @@ class DiscordTextBot:
         if not bot_token():
             logger.info("Discord en espera: falta el token del bot")
             return
+        self._wake.clear()
         access = load_access()
         logger.info(
             "Discord arranca canales=%s dm_propietario=%s",
@@ -113,25 +150,31 @@ class DiscordTextBot:
             access.allow_owner_dm,
         )
         if not access.channel_ids:
-            logger.warning(
-                "Discord no tiene canales autorizados; en un servidor no responderá"
-            )
+            logger.warning("Discord no tiene canales autorizados; en un servidor no responderá")
         self._task = asyncio.create_task(self._run(), name="discord-text")
 
     async def _stop_client(self) -> None:
+        self._wake.set()
         client = self._client
+        task = self._task
+        had_connection = client is not None or task is not None
         if client is not None and not client.is_closed():
             await client.close()
-        task = self._task
         if task is not None:
             try:
-                await asyncio.wait_for(task, timeout=10)
+                await asyncio.wait_for(task, timeout=2)
             except TimeoutError:
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
+            except asyncio.CancelledError:
+                if not task.done():
+                    raise
+        if had_connection:
+            # aiohttp cierra el conector en el siguiente ciclo del bucle.
+            await asyncio.sleep(0.25)
         self._task = None
         self._client = None
 
@@ -144,46 +187,62 @@ class DiscordTextBot:
         except ImportError:
             logger.exception("discord.py no está instalado; el chat de escritorio sigue")
             return
-        intents = discord.Intents.default()
-        intents.message_content = True
-        client = discord.Client(intents=intents)
-        self._client = client
+        attempt = 0
+        while not self._closed and self._enabled:
+            intents = discord.Intents.default()
+            intents.message_content = True
+            client = discord.Client(intents=intents)
+            self._client = client
 
-        @client.event
-        async def on_ready() -> None:
-            user = client.user
-            logger.info(
-                "Bot de Discord conectado bot_id=%s servidores=%s",
-                getattr(user, "id", ""),
-                len(client.guilds),
-            )
+            @client.event
+            async def on_ready(bound: object = client) -> None:
+                user = getattr(bound, "user", None)
+                guilds = getattr(bound, "guilds", [])
+                logger.info(
+                    "Bot de Discord conectado bot_id=%s servidores=%s",
+                    getattr(user, "id", ""),
+                    len(guilds),
+                )
 
-        @client.event
-        async def on_disconnect() -> None:
-            logger.warning("Bot de Discord desconectado")
+            @client.event
+            async def on_disconnect() -> None:
+                logger.warning("Bot de Discord desconectado")
 
-        @client.event
-        async def on_resumed() -> None:
-            logger.info("Bot de Discord reconectado")
+            @client.event
+            async def on_resumed() -> None:
+                logger.info("Bot de Discord reconectado")
 
-        @client.event
-        async def on_message(message: object) -> None:
-            await self._handle_message(message)
+            @client.event
+            async def on_message(message: object) -> None:
+                await self._handle_message(message)
 
-        try:
-            await client.start(token)
-        except asyncio.CancelledError:
-            raise
-        except discord.errors.PrivilegedIntentsRequired:
-            logger.error(
-                "Discord rechazó la conexión: activa Message Content Intent "
-                "en el portal del bot. El escritorio sigue."
-            )
-        except Exception:
-            logger.exception("No se pudo conectar el bot de Discord; el escritorio sigue")
-        finally:
-            if not client.is_closed():
-                await client.close()
+            retry = False
+            try:
+                await client.start(token)
+            except asyncio.CancelledError:
+                raise
+            except discord.errors.PrivilegedIntentsRequired:
+                logger.error(
+                    "Discord rechazó la conexión: activa Message Content Intent "
+                    "en el portal del bot. El escritorio sigue."
+                )
+                return
+            except Exception:
+                logger.exception("No se pudo conectar el bot de Discord; el escritorio sigue")
+                retry = True
+            finally:
+                if not client.is_closed():
+                    await client.close()
+            if not retry or self._closed or not self._enabled:
+                return
+            attempt += 1
+            delay = min(_RECONNECT_CAP_SECONDS, float(2 ** min(attempt, 5)))
+            logger.info("Discord reintenta la conexión en %.0f s", delay)
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=delay)
+            except TimeoutError:
+                continue
+            return
 
     async def _handle_message(self, message: object) -> None:
         if self._closed or not self._enabled or self._client is None:
@@ -224,9 +283,19 @@ class DiscordTextBot:
                 private(incoming.content),
             )
             return
-        text = clean_mention(incoming.content, incoming.bot_user_id)
+        text = clip_incoming_text(
+            clean_mention(incoming.content, incoming.bot_user_id),
+            self._incoming_text_limit,
+        )
         if not text:
             logger.debug("Discord ignora motivo=empty_mention canal=%s", incoming.channel_id)
+            return
+        if self._rate_limited(incoming.author_id):
+            logger.info(
+                "Discord ignora motivo=rate_limit canal=%s autor=%s",
+                incoming.channel_id,
+                incoming.author_id,
+            )
             return
         logger.info(
             "Discord acepta canal=%s autor=%s dm=%s texto=%s",
@@ -247,7 +316,7 @@ class DiscordTextBot:
             )
             await self._handle_consent(channel, user.internal_id, incoming.author_id, command, user)
             return
-        self._queue.append(
+        self._enqueue(
             UserMessage(
                 source="discord",
                 text=text,
@@ -298,17 +367,67 @@ class DiscordTextBot:
         await send("He borrado la memoria que tenía de ti.")
 
     async def _on_completed(self, event: BaseEvent) -> None:
-        if (
-            isinstance(event, AIResponseCompleted)
-            and event.platform == "discord"
-            and self._enabled
-        ):
-            await self._reply(event)
-        await self._flush()
+        if isinstance(event, AIResponseCompleted) and event.platform == "discord" and self._enabled:
+            self._replies.append(event)
+            self._ensure_reply_worker()
+        self._schedule_flush()
 
     async def _on_error(self, event: BaseEvent) -> None:
         if isinstance(event, ErrorOccurred):
-            await self._flush()
+            self._schedule_flush()
+
+    async def _on_state(self, event: BaseEvent) -> None:
+        if isinstance(event, StateChanged) and event.current == "IDLE":
+            self._schedule_flush()
+
+    def _enqueue(self, message: UserMessage) -> None:
+        for index, item in enumerate(self._queue):
+            if item.user_id == message.user_id:
+                del self._queue[index]
+                logger.info(
+                    "Discord descarta el mensaje anterior del mismo autor autor=%s",
+                    message.user_id,
+                )
+                break
+        self._queue.append(message)
+        while len(self._queue) > QUEUE_LIMIT:
+            dropped = self._queue.popleft()
+            logger.info(
+                "Discord descarta mensaje por cola llena autor=%s canal=%s",
+                dropped.user_id,
+                dropped.channel_id,
+            )
+
+    def _schedule_flush(self) -> None:
+        asyncio.create_task(self._flush(), name="discord-flush")
+
+    def _ensure_reply_worker(self) -> None:
+        if self._reply_task is not None and not self._reply_task.done():
+            return
+        self._reply_task = asyncio.create_task(self._reply_loop(), name="discord-reply")
+
+    async def _stop_replies(self) -> None:
+        task = self._reply_task
+        self._reply_task = None
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    async def _reply_loop(self) -> None:
+        try:
+            while self._replies and not self._closed and self._enabled:
+                event = self._replies.popleft()
+                await self._reply(event)
+        except asyncio.CancelledError:
+            logger.debug("Envío de respuestas de Discord cancelado")
+            raise
+        finally:
+            if not self._closed:
+                self._schedule_flush()
 
     async def _flush(self) -> None:
         if self._closed or not self._enabled or not self._queue:
@@ -324,6 +443,17 @@ class DiscordTextBot:
             len(self._queue),
         )
         await self._bus.publish(message)
+
+    def _rate_limited(self, user_id: str) -> bool:
+        now = time.monotonic()
+        hits = self._rate_hits[user_id]
+        window = self._rate_limit_window_seconds
+        while hits and now - hits[0] > window:
+            hits.popleft()
+        if len(hits) >= self._rate_limit_count:
+            return True
+        hits.append(now)
+        return False
 
     async def _reply(self, event: AIResponseCompleted) -> None:
         if event.cancelled or not event.text.strip():
