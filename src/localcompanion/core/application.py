@@ -20,12 +20,13 @@ from localcompanion.behavior.behavior_state import (
 )
 from localcompanion.core.config import DEFAULT_CONFIG_PATH, Settings, load_settings
 from localcompanion.core.event_bus import EventBus
+from localcompanion.core.gpu_status import log_gpu_status
 from localcompanion.core.logging_setup import (
     install_asyncio_exception_handler,
     setup_logging,
     shutdown_logging,
 )
-from localcompanion.core.paths import resource_path
+from localcompanion.core.paths import resource_path, writable_root
 from localcompanion.core.scheduler import Scheduler
 from localcompanion.core.state_manager import AppState, StateManager
 from localcompanion.integrations.discord_policy import ensure_channel_slot
@@ -421,6 +422,7 @@ class Application:
         await self.conversation.check_health()
         self._started = True
         self._stop.clear()
+        await self._log_runtime_metrics()
         logger.info("Aplicación en estado %s", self.state.state)
 
     async def pause(self) -> None:
@@ -600,9 +602,12 @@ class Application:
         try:
             import psutil
         except ImportError:
-            return
-        rss_mb = psutil.Process().memory_info().rss / (1024 * 1024)
-        logger.debug("Métricas ram_mb=%.1f", rss_mb)
+            psutil = None
+        if psutil is not None:
+            rss_mb = psutil.Process().memory_info().rss / (1024 * 1024)
+            logger.debug("Métricas ram_mb=%.1f", rss_mb)
+        server_log = writable_root() / "logs" / "llm" / "llama-server.log"
+        await asyncio.to_thread(log_gpu_status, server_log)
 
     def _is_paused(self) -> bool:
         return self.state is not None and self.state.is_paused

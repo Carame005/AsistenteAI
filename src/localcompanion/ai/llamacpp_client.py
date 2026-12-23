@@ -176,9 +176,11 @@ class LlamaCppClient(LLMClient):
                 reasoned,
             )
             logger.info(
-                "LLM stream request_id=%s latencia_ms=%.1f",
+                "LLM stream request_id=%s latencia_ms=%.1f ttft_ms=%s chunks=%s",
                 request_id,
                 elapsed_ms,
+                f"{first_token_ms:.1f}" if first_token_ms is not None else "-",
+                chunks,
             )
 
     async def aclose(self) -> None:

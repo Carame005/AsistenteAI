@@ -106,6 +106,8 @@ async def test_shutdown_cancels_an_active_discord_bot(tmp_path: Path, monkeypatc
     assert _leftovers() == []
     log_text = (tmp_path / "app.log").read_text(encoding="utf-8")
     assert "Métricas tareas=" in log_text
+    assert "GPU " in log_text or "GPU no disponible" in log_text
+    assert "LLM servidor log=" in log_text
     assert "Aplicación apagada" in log_text
 
 
