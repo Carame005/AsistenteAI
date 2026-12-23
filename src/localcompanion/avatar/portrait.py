@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage, QPainter
 
 from localcompanion.personality.emotion import DEFAULT_EMOTION
 
@@ -21,6 +21,13 @@ def encode_portrait_jpeg(path: Path, max_side: int = DEFAULT_PORTRAIT_SIDE) -> b
     image = QImage(str(path))
     if image.isNull():
         raise RuntimeError(f"No se pudo leer el retrato {path}")
+    if image.hasAlphaChannel():
+        canvas = QImage(image.size(), QImage.Format.Format_RGB32)
+        canvas.fill(QColor(245, 245, 245))
+        painter = QPainter(canvas)
+        painter.drawImage(0, 0, image)
+        painter.end()
+        image = canvas
     if max(image.width(), image.height()) > max_side:
         image = image.scaled(
             max_side,

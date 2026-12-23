@@ -57,10 +57,17 @@ logger = logging.getLogger(__name__)
 
 _IMAGE_NOTE = "La imagen adjunta es la pantalla actual del usuario y puede contener texto parcial."
 _IDENTITY_NOTE = (
-    "La segunda imagen eres tú, Airi: pelo blanco, mechón turquesa, un ojo verde y vestido verde. "
-    "Esa segunda imagen es solo una referencia: no forma parte de la pantalla y no la describas. "
-    "Si ese personaje aparece dentro de otra aplicación, en un avatar o en una foto, eres tú. "
-    "No la trates como otra persona. "
+    "Hay dos imágenes. La primera eres tú, Airi: pelo blanco, mechón verde, "
+    "un ojo verde y vestido verde. "
+    "Esa primera imagen es solo una referencia: no forma parte de la pantalla, "
+    "no la describas y no digas que el usuario te ha puesto en la pantalla. "
+    "La segunda imagen es la pantalla. Si el usuario pregunta por la pantalla, "
+    "responde con esa segunda imagen. "
+    "Solo eres tú si en la pantalla aparece el mismo dibujo de la referencia. "
+    "Otro personaje, un VTuber, el avatar del usuario u otro dibujo no eres tú, "
+    "aunque se parezca. "
+    "Si ese mismo dibujo aparece dentro de otra aplicación, en un avatar o en una foto, "
+    "eres tú. No la trates como otra persona. "
     "No comentes la imagen de referencia ni tu propio dibujo del escritorio."
 )
 _SPOKEN_NOTE = (
@@ -457,7 +464,7 @@ class ConversationManager:
             images: tuple[bytes, ...] = ()
             if image is not None:
                 portrait = self._portrait_for_turn()
-                images = (image, portrait) if portrait is not None else (image,)
+                images = (portrait, image) if portrait is not None else (image,)
                 logger.debug(
                     "Turno request_id=%s retrato=%s",
                     request_id,

@@ -117,9 +117,17 @@ def _attach_images(messages: list[ChatMessage], images: tuple[bytes, ...]) -> li
     for index in range(len(messages) - 1, 0, -1):
         if messages[index].role == "user":
             current = messages[index]
+            content = current.content
+            if len(images) == 2:
+                content = (
+                    f"{content}\n"
+                    "La primera imagen es una referencia de aspecto "
+                    "y no forma parte de la pantalla. "
+                    "La segunda imagen es la pantalla."
+                )
             messages[index] = ChatMessage(
                 role=current.role,
-                content=current.content,
+                content=content,
                 images=tuple(images),
             )
             break

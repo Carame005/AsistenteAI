@@ -242,12 +242,15 @@ async def test_user_turn_sends_portrait_with_the_screen() -> None:
         await bus.publish(UserMessage(source="test", text="quién es esa"))
         async with asyncio.timeout(1):
             await done.wait()
-        assert client.seen_images == [(b"jpeg", b"retrato")]
+        assert client.seen_images == [(b"retrato", b"jpeg")]
         system = client.last_messages[0].content
-        assert "La segunda imagen eres tú, Airi" in system
+        assert "La primera eres tú, Airi" in system
+        assert "La segunda imagen es la pantalla" in system
         assert "No la trates como otra persona" in system
         assert "no forma parte de la pantalla" in system
+        assert "Otro personaje, un VTuber, el avatar del usuario u otro dibujo no eres tú" in system
         assert "No comentes la imagen de referencia ni tu propio dibujo del escritorio." in system
+        assert "La segunda imagen es la pantalla." in client.last_messages[-1].content
     finally:
         await manager.close()
         await bus.close()

@@ -15,6 +15,8 @@ def test_portrait_jpeg_is_reduced(qtbot) -> None:
     image = QImage.fromData(data, "JPEG")
     assert not image.isNull()
     assert max(image.width(), image.height()) == 64
+    corner = image.pixelColor(0, 0)
+    assert corner.red() > 200 and corner.green() > 200 and corner.blue() > 200
 
 
 def test_missing_portrait_returns_none(qtbot, tmp_path: Path) -> None:
