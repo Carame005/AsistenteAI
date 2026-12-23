@@ -49,6 +49,11 @@ from localcompanion.core.state_manager import AppState, StateManager
 logger = logging.getLogger(__name__)
 
 _IMAGE_NOTE = "La imagen adjunta es la pantalla actual del usuario y puede contener texto parcial."
+_IDENTITY_NOTE = (
+    "La segunda imagen eres tú, Airi: pelo blanco, mechón turquesa, un ojo verde y vestido verde. "
+    "Si ese personaje aparece en la pantalla, en un avatar o en una foto, eres tú. "
+    "No la trates como otra persona y no comentes la imagen de referencia."
+)
 _SPOKEN_NOTE = (
     "El usuario está jugando y habla en voz alta; puede estar reaccionando al juego "
     "y no hablarte a ti. Si es una exclamación sobre lo que pasa, reacciona a la "
@@ -75,6 +80,7 @@ class ConversationManager:
         parser: ResponseParser | None = None,
         memory: ConversationMemory | None = None,
         screen_image: Callable[[], bytes | None] | None = None,
+        identity_image: Callable[[], bytes | None] | None = None,
         vision_retry_seconds: float = 300,
         refresh_observation: Callable[[], Awaitable[ObservationView | None]] | None = None,
         window_reader: ActiveWindowReader | None = None,
@@ -102,6 +108,7 @@ class ConversationManager:
         self._memory = memory
         self._spontaneous = False
         self._screen_image = screen_image
+        self._identity_image = identity_image
         self._vision_available = True
         self._vision_retry_seconds = vision_retry_seconds
         self._vision_paused_until = 0.0
@@ -131,6 +138,9 @@ class ConversationManager:
 
     def set_screen_image(self, screen_image: Callable[[], bytes | None] | None) -> None:
         self._screen_image = screen_image
+
+    def set_identity_image(self, identity_image: Callable[[], bytes | None] | None) -> None:
+        self._identity_image = identity_image
 
     def set_observation(
         self,
@@ -363,8 +373,14 @@ class ConversationManager:
                     tuple(self._recent_spontaneous),
                     attention=attention,
                 )
+            images: tuple[bytes, ...] = ()
             if image is not None:
-                self._image_note = self._note_for_turn(spontaneous=spontaneous)
+                portrait = self._portrait_for_turn()
+                images = (image, portrait) if portrait is not None else (image,)
+                self._image_note = self._note_for_turn(
+                    spontaneous=spontaneous,
+                    with_identity=portrait is not None,
+                )
                 extra = self._image_note if not extra else f"{extra}\n\n{self._image_note}"
             observing = snapshot is not None or image is not None
             params = GenerationParams(
@@ -381,7 +397,7 @@ class ConversationManager:
                     extra,
                     final_user,
                     params,
-                    images=(image,) if image is not None else (),
+                    images=images,
                 )
             finally:
                 if watch is not None:
@@ -613,11 +629,26 @@ class ConversationManager:
         )
         return image
 
-    def _note_for_turn(self, *, spontaneous: bool) -> str:
+    def _portrait_for_turn(self) -> bytes | None:
+        if self._identity_image is None:
+            return None
+        try:
+            portrait = self._identity_image()
+        except Exception:
+            logger.debug("No se pudo obtener el retrato de referencia", exc_info=True)
+            return None
+        if not portrait:
+            return None
+        return portrait
+
+    def _note_for_turn(self, *, spontaneous: bool, with_identity: bool = False) -> str:
+        note = _IMAGE_NOTE
+        if with_identity:
+            note = f"{note} {_IDENTITY_NOTE}"
         if spontaneous or not self._last_spontaneous_text:
-            return _IMAGE_NOTE
+            return note
         return (
-            f"{_IMAGE_NOTE} Tu último comentario fue: {self._last_spontaneous_text}; "
+            f"{note} Tu último comentario fue: {self._last_spontaneous_text}; "
             "si el usuario pregunta por él, responde a eso."
         )
 

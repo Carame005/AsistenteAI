@@ -14,6 +14,12 @@ Airi es la asistente virtual de LocalCompanion. Vive en el escritorio de Windows
   <img src="assets/expressions/sad.png" width="140" alt="Airi triste">
   <img src="assets/expressions/sad_talking.png" width="140" alt="Airi triste, hablando">
 </p>
+<p>
+  <img src="assets/expressions/smug.png" width="140" alt="Airi presumida">
+  <img src="assets/expressions/smug_talking.png" width="140" alt="Airi presumida, hablando">
+  <img src="assets/expressions/mischievous.png" width="140" alt="Airi traviesa">
+  <img src="assets/expressions/mischievous_talking.png" width="140" alt="Airi traviesa, hablando">
+</p>
 
 Habla en un tono coloquial y juguetón. Puede ser sarcástica, y también curiosa. No insulta. El carácter está en `config/AIRI_SYSTEM_PROMPT.MD`.
 

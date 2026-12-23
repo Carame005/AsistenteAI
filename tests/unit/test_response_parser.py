@@ -24,6 +24,15 @@ def test_unknown_tag_falls_back_to_happy() -> None:
     assert parsed.text == "Vaya."
 
 
+def test_new_expression_tags_are_accepted() -> None:
+    smug = ResponseParser().parse("[smug] Ya lo sabía.")
+    mischievous = ResponseParser().parse("[mischievous] Era broma.")
+    assert smug.emotion is Emotion.SMUG
+    assert mischievous.emotion is Emotion.MISCHIEVOUS
+    stream = StreamingEmotionFilter()
+    assert stream.feed("[smug] Je.") == [("Je.", "smug")]
+
+
 def test_missing_tag_falls_back_to_happy() -> None:
     parsed = ResponseParser().parse("Hola.")
     assert parsed.emotion is Emotion.HAPPY

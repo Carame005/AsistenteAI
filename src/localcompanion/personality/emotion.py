@@ -8,6 +8,8 @@ class Emotion(StrEnum):
     ANGRY = "angry"
     EMBARRASSED = "embarrassed"
     SAD = "sad"
+    SMUG = "smug"
+    MISCHIEVOUS = "mischievous"
 
 
 DEFAULT_EMOTION = Emotion.HAPPY

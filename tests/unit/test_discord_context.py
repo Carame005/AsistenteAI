@@ -26,6 +26,7 @@ async def test_discord_turn_does_not_see_desktop_history() -> None:
         recent_message_limit=20,
         owner_profile="Nombre: Carlos",
         screen_image=lambda: b"imagen",
+        identity_image=lambda: b"retrato",
     )
     manager.start()
     done = asyncio.Event()

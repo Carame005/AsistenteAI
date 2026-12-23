@@ -11,6 +11,7 @@ from localcompanion.ai.llamacpp_client import LlamaCppClient
 from localcompanion.ai.llm_client import LLMClient
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.ai.user_profile import load_owner_profile
+from localcompanion.avatar.portrait import PortraitReference
 from localcompanion.behavior.behavior_manager import BehaviorManager
 from localcompanion.behavior.behavior_state import (
     apply_behavior_state,
@@ -335,6 +336,8 @@ class Application:
                 still_allowed=watcher.still_allowed,
             )
             self.conversation.set_screen_image(provider.latest)
+            portrait = PortraitReference(resource_path(str(self.settings.avatar.expressions_dir)))
+            self.conversation.set_identity_image(portrait.jpeg)
             self.conversation.set_observation(
                 refresh_observation=watcher.refresh_for_turn,
                 window_reader=CurrentWindowReader(watcher),

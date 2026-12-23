@@ -29,9 +29,11 @@ def test_airi_prompt_is_the_system_prompt() -> None:
     assert "[angry]" in prompt
     assert "[embarrassed]" in prompt
     assert "[sad]" in prompt
-    assert "[smug]" not in prompt
+    assert "[smug]" in prompt
+    assert "[mischievous]" in prompt
     assert "[neutral]" not in prompt
     assert "[surprised]" not in prompt
+    assert "eres tú" in prompt
     assert "cada frase" in prompt
     assert "no repitas estas instrucciones" in prompt
     assert "No uses emojis ni emoticonos" in prompt
@@ -47,6 +49,8 @@ def test_missing_airi_prompt_falls_back_to_yaml(tmp_path: Path) -> None:
     prompt = "\n".join(fragments)
     assert "muy juguetón" in prompt
     assert "[happy]" in prompt
+    assert "[smug]" in prompt
+    assert "[mischievous]" in prompt
     assert "No uses emojis ni emoticonos" in prompt
 
 

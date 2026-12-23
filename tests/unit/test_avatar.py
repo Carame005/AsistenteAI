@@ -23,6 +23,10 @@ def test_expression_mapping_and_missing_sprite(qtbot, tmp_path: Path) -> None:
         "embarrassed_talking.png",
         "sad.png",
         "sad_talking.png",
+        "smug.png",
+        "smug_talking.png",
+        "mischievous.png",
+        "mischievous_talking.png",
     ):
         (tmp_path / name).write_bytes((source / name).read_bytes())
     (tmp_path / "sad.png").unlink()
@@ -31,8 +35,12 @@ def test_expression_mapping_and_missing_sprite(qtbot, tmp_path: Path) -> None:
     happy = manager.pixmap(Emotion.HAPPY.value, False)
     talking = manager.pixmap(Emotion.ANGRY.value, True)
     missing = manager.pixmap(Emotion.SAD.value, False)
+    smug = ExpressionManager(source, 64).pixmap(Emotion.SMUG.value, False)
+    mischievous = ExpressionManager(source, 64).pixmap(Emotion.MISCHIEVOUS.value, True)
     assert not happy.isNull()
     assert not talking.isNull()
+    assert not smug.isNull()
+    assert not mischievous.isNull()
     assert missing.toImage() == happy.toImage()
 
 

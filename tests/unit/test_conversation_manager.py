@@ -27,7 +27,7 @@ from localcompanion.perception.app_context import AppContext, ObservationSnapsho
 from localcompanion.perception.window_info import WindowInfo, WindowReader
 
 
-async def _ready(client: FakeLLMClient, screen_image=None):
+async def _ready(client: FakeLLMClient, screen_image=None, identity_image=None):
     bus = EventBus()
     bus.start()
     state = StateManager(bus)
@@ -39,6 +39,7 @@ async def _ready(client: FakeLLMClient, screen_image=None):
         LLMSettings(startup_wait_seconds=0.4, retry_interval_seconds=0.05),
         recent_message_limit=20,
         screen_image=screen_image,
+        identity_image=identity_image,
     )
     manager.start()
     return bus, state, manager
@@ -219,6 +220,32 @@ async def test_spontaneous_turn_sends_screen_image() -> None:
             await done.wait()
         assert client.seen_images == [(b"jpeg",)]
         assert client.last_messages[-1].images == (b"jpeg",)
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_user_turn_sends_portrait_with_the_screen() -> None:
+    client = FakeLLMClient(["[happy] Esa soy yo"])
+    bus, _state, manager = await _ready(
+        client,
+        screen_image=lambda: b"jpeg",
+        identity_image=lambda: b"retrato",
+    )
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        await bus.publish(UserMessage(source="test", text="quién es esa"))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert client.seen_images == [(b"jpeg", b"retrato")]
+        system = client.last_messages[0].content
+        assert "La segunda imagen eres tú, Airi" in system
+        assert "No la trates como otra persona" in system
     finally:
         await manager.close()
         await bus.close()
