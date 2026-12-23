@@ -29,6 +29,7 @@ from localcompanion.core.paths import resource_path
 from localcompanion.core.scheduler import Scheduler
 from localcompanion.core.state_manager import AppState, StateManager
 from localcompanion.integrations.discord_policy import ensure_channel_slot
+from localcompanion.integrations.discord_state import apply_discord_state, load_discord_state
 from localcompanion.integrations.discord_text import DiscordTextBot
 from localcompanion.memory.database import Database
 from localcompanion.memory.memory_manager import MemoryManager
@@ -146,6 +147,19 @@ class Application:
         self.settings = self.settings.model_copy(
             update={
                 "perception": apply_perception_state(self.settings.perception, perception_state)
+            }
+        )
+        discord_state = load_discord_state(notices=self.startup_notices)
+        self.settings = self.settings.model_copy(
+            update={
+                "discord": self.settings.discord.model_copy(
+                    update={
+                        "enabled": apply_discord_state(
+                            self.settings.discord.enabled,
+                            discord_state,
+                        )
+                    }
+                )
             }
         )
         behavior_state = load_behavior_state(notices=self.startup_notices)

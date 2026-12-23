@@ -56,12 +56,52 @@ class DiscordTextBot:
         self._channels: dict[str, object] = {}
         self._queue: deque[UserMessage] = deque()
         self._closed = False
+        self._subscribed = False
+        self._lock = asyncio.Lock()
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
 
     def start(self) -> None:
-        self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
-        self._bus.subscribe(EventType.ERROR_OCCURRED, self._on_error)
+        if not self._subscribed:
+            self._bus.subscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
+            self._bus.subscribe(EventType.ERROR_OCCURRED, self._on_error)
+            self._subscribed = True
         if not self._enabled:
-            logger.info("Discord desactivado en la configuración")
+            logger.info("Discord desactivado")
+            return
+        self._connect()
+
+    async def set_enabled(self, enabled: bool) -> None:
+        """Enciende o apaga el bot sin cerrar la aplicación."""
+        async with self._lock:
+            if self._closed:
+                return
+            self._enabled = enabled
+            if not enabled:
+                self._queue.clear()
+                await self._stop_client()
+                logger.info("Discord apagado desde la ventana")
+                return
+            logger.info("Discord encendido desde la ventana")
+            self._connect()
+
+    async def close(self) -> None:
+        self._closed = True
+        self._enabled = False
+        self._queue.clear()
+        if self._subscribed:
+            self._bus.unsubscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
+            self._bus.unsubscribe(EventType.ERROR_OCCURRED, self._on_error)
+            self._subscribed = False
+        await self._stop_client()
+        logger.info("Bot de Discord cerrado")
+
+    def _connect(self) -> None:
+        if self._closed or not self._enabled:
+            return
+        if self._task is not None and not self._task.done():
             return
         if not bot_token():
             logger.info("Discord en espera: falta el token del bot")
@@ -78,23 +118,22 @@ class DiscordTextBot:
             )
         self._task = asyncio.create_task(self._run(), name="discord-text")
 
-    async def close(self) -> None:
-        self._closed = True
-        self._bus.unsubscribe(EventType.AI_RESPONSE_COMPLETED, self._on_completed)
-        self._bus.unsubscribe(EventType.ERROR_OCCURRED, self._on_error)
+    async def _stop_client(self) -> None:
         client = self._client
-        if client is not None:
+        if client is not None and not client.is_closed():
             await client.close()
         task = self._task
         if task is not None:
-            task.cancel()
             try:
-                await task
-            except asyncio.CancelledError:
-                pass
+                await asyncio.wait_for(task, timeout=10)
+            except TimeoutError:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         self._task = None
         self._client = None
-        logger.info("Bot de Discord cerrado")
 
     async def _run(self) -> None:
         token = bot_token()
@@ -147,7 +186,7 @@ class DiscordTextBot:
                 await client.close()
 
     async def _handle_message(self, message: object) -> None:
-        if self._closed or self._client is None:
+        if self._closed or not self._enabled or self._client is None:
             return
         author = getattr(message, "author", None)
         channel = getattr(message, "channel", None)
@@ -175,7 +214,8 @@ class DiscordTextBot:
             paused=self._is_paused(),
         )
         if reason:
-            logger.debug(
+            log = logger.info if incoming.mentions_bot or incoming.is_dm else logger.debug
+            log(
                 "Discord ignora motivo=%s canal=%s autor=%s dm=%s texto=%s",
                 reason,
                 incoming.channel_id,
@@ -258,7 +298,11 @@ class DiscordTextBot:
         await send("He borrado la memoria que tenía de ti.")
 
     async def _on_completed(self, event: BaseEvent) -> None:
-        if isinstance(event, AIResponseCompleted) and event.platform == "discord":
+        if (
+            isinstance(event, AIResponseCompleted)
+            and event.platform == "discord"
+            and self._enabled
+        ):
             await self._reply(event)
         await self._flush()
 
@@ -267,7 +311,7 @@ class DiscordTextBot:
             await self._flush()
 
     async def _flush(self) -> None:
-        if self._closed or not self._queue:
+        if self._closed or not self._enabled or not self._queue:
             return
         if self._is_busy():
             logger.debug("Discord en cola pendientes=%s", len(self._queue))

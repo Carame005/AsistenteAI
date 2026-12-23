@@ -7,6 +7,7 @@ import logging
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout
 
+from localcompanion.integrations.discord_policy import load_access
 from localcompanion.users.discord_oauth import DiscordLinkError, link_owner_discord
 from localcompanion.users.identity import IdentityStore
 from localcompanion.users.permissions import can_link_discord
@@ -76,6 +77,12 @@ class DiscordDialog(QDialog):
             else "aún no está; guárdalo luego en data/discord_bot_token.txt"
         )
         linked_text = linked if linked else "sin vincular"
+        channel_count = len(load_access().channel_ids)
+        channels = (
+            str(channel_count)
+            if channel_count
+            else "ninguno. Añade el ID del canal en data/discord_channels.json"
+        )
         self.status.setText(
             "La cuenta se vincula cuando Discord confirma quién eres. "
             "No hace falta escribir el ID de tu cuenta.\n"
@@ -85,8 +92,9 @@ class DiscordDialog(QDialog):
             f"Discord vinculado: {linked_text}.\n"
             f"Client ID: {client}.\n"
             f"Token del bot: {bot}.\n"
-            "Si el token está guardado, el bot se conecta al abrir la aplicación.\n"
-            "Los canales autorizados van en data/discord_channels.json.\n"
+            "La casilla «Discord activo» enciende o apaga el bot. "
+            "Si está apagada, no responde en Discord.\n"
+            f"Canales autorizados: {channels}.\n"
             "En un servidor solo responde si le mencionan. No pegues el token en el chat."
         )
 

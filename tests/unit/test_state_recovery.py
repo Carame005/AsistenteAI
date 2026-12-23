@@ -10,6 +10,12 @@ from localcompanion.behavior.behavior_state import (
     load_behavior_state,
     save_behavior_state,
 )
+from localcompanion.integrations.discord_state import (
+    DiscordState,
+    apply_discord_state,
+    load_discord_state,
+    save_discord_state,
+)
 from localcompanion.perception.perception_state import load_perception_state
 from localcompanion.voice.voice_state import load_voice_state
 
@@ -40,3 +46,11 @@ def test_unanswered_mode_is_saved_and_overrides_yaml(tmp_path: Path) -> None:
     assert apply_unanswered_mode("backoff", loaded) == "steady"
     assert apply_unanswered_mode("backoff", BehaviorState()) == "backoff"
     assert apply_unanswered_mode("steady", BehaviorState(unanswered_mode="otro")) == "steady"
+
+
+def test_discord_preference_overrides_yaml(tmp_path: Path) -> None:
+    path = tmp_path / "discord_state.json"
+    save_discord_state(DiscordState(enabled=False), path)
+    loaded = load_discord_state(path)
+    assert apply_discord_state(True, loaded) is False
+    assert apply_discord_state(True, DiscordState()) is True

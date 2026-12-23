@@ -48,6 +48,7 @@ class ChatWindow(QMainWindow):
         on_observation_settings: Callable[[], None] | None = None,
         on_memory: Callable[[], None] | None = None,
         on_discord: Callable[[], None] | None = None,
+        on_discord_toggle: Callable[[bool], None] | None = None,
         on_initiative_toggle: Callable[[bool], None] | None = None,
         on_unanswered_mode: Callable[[str], None] | None = None,
         on_typing: Callable[[], None] | None = None,
@@ -72,6 +73,7 @@ class ChatWindow(QMainWindow):
         self._on_observation_settings = on_observation_settings
         self._on_memory = on_memory
         self._on_discord = on_discord
+        self._on_discord_toggle = on_discord_toggle
         self._on_initiative_toggle = on_initiative_toggle
         self._on_unanswered_mode = on_unanswered_mode
         self._on_typing = on_typing
@@ -103,6 +105,8 @@ class ChatWindow(QMainWindow):
         self.observe_button = QPushButton("Exclusiones")
         self.memory_button = QPushButton("Memoria")
         self.discord_button = QPushButton("Discord")
+        self.discord_box = QCheckBox("Discord activo")
+        self.discord_label = QLabel("Discord: apagado")
         self.shutdown_button = QPushButton("Apagar todo")
         self.initiative_box = QCheckBox("Iniciativa")
         self.unanswered_box = QComboBox()
@@ -129,6 +133,7 @@ class ChatWindow(QMainWindow):
         buttons.addWidget(self.observe_button)
         buttons.addWidget(self.memory_button)
         buttons.addWidget(self.discord_button)
+        buttons.addWidget(self.discord_box)
         buttons.addWidget(self.initiative_box)
         buttons.addWidget(self.unanswered_box)
         buttons.addWidget(self.shutdown_button)
@@ -141,6 +146,7 @@ class ChatWindow(QMainWindow):
         status.addWidget(self.listen_label)
         status.addWidget(self.observe_label)
         status.addWidget(self.initiative_label)
+        status.addWidget(self.discord_label)
 
         layout = QVBoxLayout()
         layout.addLayout(status)
@@ -190,6 +196,9 @@ class ChatWindow(QMainWindow):
         self.discord_button.clicked.connect(self._open_discord)
         if self._on_discord is None:
             self.discord_button.setEnabled(False)
+        self.discord_box.toggled.connect(self._discord_toggle)
+        if self._on_discord_toggle is None:
+            self.discord_box.setEnabled(False)
         self.initiative_box.toggled.connect(self._initiative_toggle)
         if self._on_initiative_toggle is None:
             self.initiative_box.setEnabled(False)
@@ -307,6 +316,11 @@ class ChatWindow(QMainWindow):
     def _open_discord(self) -> None:
         if self._on_discord is not None:
             self._on_discord()
+
+    def _discord_toggle(self, enabled: bool) -> None:
+        self.discord_label.setText("Discord: activo" if enabled else "Discord: apagado")
+        if self._on_discord_toggle is not None:
+            self._on_discord_toggle(enabled)
 
     def _shutdown_all(self) -> None:
         if self._on_shutdown_all is not None:

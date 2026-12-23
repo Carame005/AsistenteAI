@@ -26,6 +26,7 @@ from localcompanion.behavior.behavior_state import load_behavior_state, save_beh
 from localcompanion.core.application import Application
 from localcompanion.core.launch_session import SESSION_PATH, load_launch_session
 from localcompanion.core.paths import prepare_runtime, writable_root
+from localcompanion.integrations.discord_state import DiscordState, save_discord_state
 from localcompanion.perception.perception_state import (
     load_perception_state,
     save_perception_state,
@@ -210,6 +211,12 @@ async def _run(qt_app: QApplication) -> None:
         if companion.identity is not None:
             DiscordDialog(companion.identity, window).exec()
 
+    def discord_toggle(enabled: bool) -> None:
+        if companion.discord is None:
+            return
+        save_discord_state(DiscordState(enabled=enabled))
+        tasks.spawn(lambda: companion.discord.set_enabled(enabled), "discord-toggle")
+
     def initiative_toggle(enabled: bool) -> None:
         if companion.behavior is None:
             return
@@ -356,6 +363,7 @@ async def _run(qt_app: QApplication) -> None:
         on_observation_settings=open_observation,
         on_memory=open_memory,
         on_discord=open_discord if companion.identity is not None else None,
+        on_discord_toggle=discord_toggle if companion.discord is not None else None,
         on_initiative_toggle=initiative_toggle,
         on_unanswered_mode=unanswered_mode,
         on_typing=typing,
@@ -375,6 +383,8 @@ async def _run(qt_app: QApplication) -> None:
     if companion.behavior is not None:
         window.initiative_box.setChecked(companion.behavior.initiative_enabled)
         window.set_unanswered_mode(companion.behavior.unanswered_mode)
+    if companion.discord is not None:
+        window.discord_box.setChecked(companion.discord.enabled)
     window.show()
     await show_first_run(companion, window)
     for notice in companion.startup_notices:

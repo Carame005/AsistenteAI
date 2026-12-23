@@ -129,10 +129,11 @@ async def test_missing_token_does_not_start_client(tmp_path: Path, monkeypatch) 
         await bus.close()
 
 
-async def test_discord_reply_goes_back_to_the_channel(tmp_path: Path) -> None:
+async def test_discord_reply_goes_back_to_the_channel(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("localcompanion.integrations.discord_text.bot_token", lambda: "")
     bus = EventBus()
     bus.start()
-    bot = DiscordTextBot(bus, IdentityStore(tmp_path / "users.json"), enabled=False)
+    bot = DiscordTextBot(bus, IdentityStore(tmp_path / "users.json"))
     bot.start()
     sent: list[str] = []
 
@@ -170,14 +171,14 @@ async def test_discord_reply_goes_back_to_the_channel(tmp_path: Path) -> None:
         await bus.close()
 
 
-async def test_queued_discord_message_waits_until_idle(tmp_path: Path) -> None:
+async def test_queued_discord_message_waits_until_idle(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("localcompanion.integrations.discord_text.bot_token", lambda: "")
     bus = EventBus()
     bus.start()
     busy = {"value": True}
     bot = DiscordTextBot(
         bus,
         IdentityStore(tmp_path / "users.json"),
-        enabled=False,
         is_busy=lambda: busy["value"],
     )
     bot.start()
@@ -210,6 +211,39 @@ async def test_queued_discord_message_waits_until_idle(tmp_path: Path) -> None:
             await done.wait()
         assert received[0].platform == "discord"
         assert received[0].user_id == "42"
+    finally:
+        await bot.close()
+        await bus.close()
+
+
+async def test_disabled_discord_does_not_reply(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("localcompanion.integrations.discord_text.bot_token", lambda: "")
+    bus = EventBus()
+    bus.start()
+    bot = DiscordTextBot(bus, IdentityStore(tmp_path / "users.json"))
+    bot.start()
+    sent: list[str] = []
+
+    class Channel:
+        async def send(self, text: str) -> None:
+            sent.append(text)
+
+    bot._channels["100"] = Channel()
+    try:
+        await bot.set_enabled(False)
+        await bus.publish(
+            AIResponseCompleted(
+                source="test",
+                request_id="1",
+                text="no debe salir",
+                platform="discord",
+                user_id="42",
+                channel_id="100",
+            )
+        )
+        await asyncio.sleep(0)
+        assert sent == []
+        assert bot.enabled is False
     finally:
         await bot.close()
         await bus.close()

@@ -48,7 +48,7 @@ El perfil de Carlos está aparte, en `config/profiles/carlos.md`. Se puede edita
 
 ## Discord
 
-El botón Discord vincula tu cuenta. El bot de texto se conecta solo si ya hay token. Si el token todavía no existe, el chat de este equipo sigue igual.
+El botón Discord vincula tu cuenta. La casilla «Discord activo» enciende o apaga el bot. Al apagarla, el bot se desconecta y deja de responder. La elección se guarda y se mantiene al volver a abrir la aplicación. El bot de texto se conecta solo si la casilla está activa y ya hay token. Si el token todavía no existe, el chat de este equipo sigue igual.
 
 Al abrir la aplicación se crean, si no existen, estos archivos dentro de `data/`. Esa carpeta no entra en Git:
 
