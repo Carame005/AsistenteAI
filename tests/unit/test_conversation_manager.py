@@ -702,6 +702,7 @@ async def test_spontaneous_comment_is_dropped_when_window_changes() -> None:
             await done.wait()
         assert completed[0].cancelled is True
         assert manager.context.messages == ()
+        assert manager.speech_allowed() is False
     finally:
         await manager.close()
         await bus.close()

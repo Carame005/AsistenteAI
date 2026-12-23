@@ -581,9 +581,11 @@ class ConversationManager:
                 )
             )
         finally:
-            # La guarda solo vale mientras se genera el comentario. Si ya se aceptó,
-            # la voz tiene que poder terminar aunque cambie la ventana.
-            self._speech_guard_window = None
+            # Si el comentario se aceptó, la voz puede terminar aunque cambie la ventana.
+            # Si se descartó, la guarda sigue puesta para que la voz en espera no arranque
+            # al acabar el turno. El siguiente turno de usuario la quita.
+            if not self._stale_spontaneous:
+                self._speech_guard_window = None
             self._spontaneous = False
             self._stale_spontaneous = False
             self._turn_window = None

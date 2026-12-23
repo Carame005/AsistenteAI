@@ -253,6 +253,63 @@ async def test_stale_window_blocks_playback() -> None:
         await bus.close()
 
 
+async def test_discarded_comment_does_not_play_or_stay_speaking() -> None:
+    engine = FakeTTS()
+    player = FakePlayer()
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    allowed = {"ok": False}
+    manager = VoiceManager(
+        bus,
+        state,
+        engine,
+        player,  # type: ignore[arg-type]
+        enabled=True,
+        active_voice_id="demo",
+        speech_rate=1.0,
+        playback_allowed=lambda: allowed["ok"],
+    )
+    manager.start()
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.TTS_COMPLETED, on_done)
+    try:
+        await bus.publish(AIResponseStarted(source="test", request_id="r1"))
+        await bus.publish(AIResponseCompleted(source="test", request_id="r1", text="Hola."))
+        await asyncio.sleep(0.05)
+        assert player.played == 0
+        await bus.publish(
+            AIResponseCompleted(
+                source="test",
+                request_id="r1",
+                text="",
+                cancelled=True,
+                finish_reason="stale_window",
+            )
+        )
+        await asyncio.sleep(0.05)
+        assert manager._queued is False
+        allowed["ok"] = True
+        await asyncio.sleep(0.1)
+        assert player.played == 0
+        assert state.state is AppState.IDLE
+
+        await bus.publish(AIResponseStarted(source="test", request_id="r2"))
+        await bus.publish(AIResponseCompleted(source="test", request_id="r2", text="Sigo aquí."))
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert player.played == 1
+        assert state.state is AppState.IDLE
+    finally:
+        await manager.close()
+        await bus.close()
+
+
 async def test_engine_failure_keeps_running() -> None:
     engine = FakeTTS(fail=True)
     player = FakePlayer()

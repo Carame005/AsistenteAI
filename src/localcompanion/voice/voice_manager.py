@@ -168,6 +168,7 @@ class VoiceManager:
 
     async def cancel(self, reason: str = "cancel") -> None:
         self._generation += 1
+        self._queued = False
         self._splitter.reset()
         self._drain(self._text_queue)
         self._drain(self._audio_queue)
@@ -187,7 +188,12 @@ class VoiceManager:
         if not isinstance(event, AIResponseStarted) or event.platform != "desktop":
             return
         self._llm_active = True
-        if self._speaking or not self._text_queue.empty() or not self._audio_queue.empty():
+        if (
+            self._speaking
+            or self._queued
+            or not self._text_queue.empty()
+            or not self._audio_queue.empty()
+        ):
             await self.cancel(reason="new_response")
         self._request_id = event.request_id
         self._splitter.reset()
@@ -214,7 +220,12 @@ class VoiceManager:
         self._llm_active = False
         if event.cancelled or not self.can_speak or self._is_paused():
             self._splitter.reset()
-            if self._speaking:
+            if (
+                self._speaking
+                or self._queued
+                or not self._text_queue.empty()
+                or not self._audio_queue.empty()
+            ):
                 await self.cancel(reason="response_cancelled")
             elif not self._llm_active and self._state.state is AppState.SPEAKING:
                 await self._leave_speaking()
