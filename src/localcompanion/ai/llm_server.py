@@ -22,6 +22,7 @@ from localcompanion.core.launch_session import (
 logger = logging.getLogger(__name__)
 
 CREATE_NEW_CONSOLE = 0x00000010
+_server_console: subprocess.Popen[bytes] | None = None
 PORT_FREE_SECONDS = 30
 
 
@@ -156,6 +157,7 @@ def start_server(
     env["LOCALCOMPANION_MODEL"] = str(model)
     env["LOCALCOMPANION_LLM_API_KEY"] = api_key
     env["LOCALCOMPANION_LLM_PORT"] = str(port)
+    global _server_console
     process = subprocess.Popen(
         [
             "powershell.exe",
@@ -170,6 +172,7 @@ def start_server(
         env=env,
         creationflags=CREATE_NEW_CONSOLE,
     )
+    _server_console = process
     session = load_launch_session(session_path)
     if session is not None:
         save_launch_session(

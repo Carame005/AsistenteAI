@@ -241,20 +241,13 @@ async def _run(qt_app: QApplication) -> None:
     async def switch_model(quant: str) -> None:
         nonlocal current_quant
         if quant == current_quant:
+            window.set_model_busy(False)
             return
         path = model_path(model_root, quant)
         if path is None or not path.is_file():
             window.select_model(current_quant or "")
             window.history.append("Ese modelo no está descargado.")
-            return
-        label = next(option.label for option in MODEL_OPTIONS if option.quant == quant)
-        answer = QMessageBox.question(
-            window,
-            "Cambiar modelo",
-            f"Se reiniciará el servidor con {label}. La respuesta en curso se corta.",
-        )
-        if answer != QMessageBox.StandardButton.Yes:
-            window.select_model(current_quant or "")
+            window.set_model_busy(False)
             return
         window.set_model_busy(True)
         window.llm_label.setText("LLM: cambiando de modelo")
@@ -297,6 +290,25 @@ async def _run(qt_app: QApplication) -> None:
             window.set_model_busy(False)
 
     def model_changed(quant: str) -> None:
+        # El diálogo modal no puede abrirse dentro de la tarea asyncio: qasync
+        # reentra en el bucle y otras tareas despiertan mientras esta sigue activa.
+        if quant == current_quant:
+            return
+        path = model_path(model_root, quant)
+        if path is None or not path.is_file():
+            window.select_model(current_quant or "")
+            window.history.append("Ese modelo no está descargado.")
+            return
+        label = next(option.label for option in MODEL_OPTIONS if option.quant == quant)
+        answer = QMessageBox.question(
+            window,
+            "Cambiar modelo",
+            f"Se reiniciará el servidor con {label}. La respuesta en curso se corta.",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            window.select_model(current_quant or "")
+            return
+        window.set_model_busy(True)
         tasks.spawn(lambda: switch_model(quant), "model-switch")
 
     def shutdown_all() -> None:
