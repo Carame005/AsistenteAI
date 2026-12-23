@@ -12,7 +12,7 @@ from collections.abc import Callable, Coroutine
 import qasync
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from localcompanion.ai.llm_server import ModelSwitchError, port_from_base_url, restart_server
+from localcompanion.ai.llm_server import ModelSwitchError
 from localcompanion.ai.model_choice import (
     MODEL_OPTIONS,
     installed_quants,
@@ -24,7 +24,7 @@ from localcompanion.avatar.avatar_window import AvatarWindow
 from localcompanion.avatar.expression_manager import ExpressionManager
 from localcompanion.behavior.behavior_state import load_behavior_state, save_behavior_state
 from localcompanion.core.application import Application
-from localcompanion.core.launch_session import SESSION_PATH, load_launch_session
+from localcompanion.core.launch_session import load_launch_session
 from localcompanion.core.paths import prepare_runtime, writable_root
 from localcompanion.integrations.discord_state import DiscordState, save_discord_state
 from localcompanion.perception.perception_state import (
@@ -265,14 +265,7 @@ async def _run(qt_app: QApplication) -> None:
             settings = companion.settings
             if settings is None:
                 raise ModelSwitchError("La configuración no está cargada.")
-            await asyncio.to_thread(
-                restart_server,
-                model_root,
-                path,
-                port=port_from_base_url(settings.llm.base_url),
-                api_key_env=settings.llm.api_key_env,
-                session_path=model_root / SESSION_PATH,
-            )
+            await companion.restart_llm_server(path)
             save_choice(quant, model_root / "data" / "model_choice.json")
             current_quant = quant
             deadline = asyncio.get_running_loop().time() + settings.llm.startup_wait_seconds
@@ -385,6 +378,8 @@ async def _run(qt_app: QApplication) -> None:
         window.set_unanswered_mode(companion.behavior.unanswered_mode)
     if companion.discord is not None:
         window.discord_box.setChecked(companion.discord.enabled)
+    if companion.gpu_fallback is not None:
+        companion.gpu_fallback.set_notice(window.history.append)
     window.show()
     await show_first_run(companion, window)
     for notice in companion.startup_notices:

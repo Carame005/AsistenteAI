@@ -10,7 +10,7 @@ param(
     [int]$Port = $(if ($env:LOCALCOMPANION_LLM_PORT) { [int]$env:LOCALCOMPANION_LLM_PORT } else { 8090 }),
     [int]$ContextSize = 8192,
     [int]$Parallel = 1,
-    [string]$GpuLayers = "auto",
+    [string]$GpuLayers = $(if ($env:LOCALCOMPANION_GPU_LAYERS) { $env:LOCALCOMPANION_GPU_LAYERS } else { "auto" }),
     [string]$ApiKey = $env:LOCALCOMPANION_LLM_API_KEY,
     [string]$MmprojPath = $env:LOCALCOMPANION_MMPROJ
 )
@@ -95,6 +95,9 @@ $arguments = @(
 )
 if ($VisionReady) {
     $arguments += @("--mmproj", $MmprojPath)
+    if ($GpuLayers -eq "0") {
+        $arguments += "--no-mmproj-offload"
+    }
 }
 
 Push-Location $LlamaDir

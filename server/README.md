@@ -85,4 +85,4 @@ curl http://127.0.0.1:8090/health
 
 Si AIChat está en el puerto 8081, el script avisa: con 12 GB de VRAM no caben dos modelos de 12B a la vez. No lo detiene.
 
-Variables opcionales: `LOCALCOMPANION_LLAMA_DIR`, `LOCALCOMPANION_LLM_HOST`, `LOCALCOMPANION_LLM_PORT`.
+Variables opcionales: `LOCALCOMPANION_LLAMA_DIR`, `LOCALCOMPANION_LLM_HOST`, `LOCALCOMPANION_LLM_PORT`, `LOCALCOMPANION_GPU_LAYERS` (`auto` por defecto; `0` deja el modelo y el proyector de visión en CPU).

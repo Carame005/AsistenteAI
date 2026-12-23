@@ -66,6 +66,7 @@ class BehaviorManager:
         request_comment: Callable[[str, str], bool],
         cancel_comment: Callable[[], object],
         clock: Callable[[], float] | None = None,
+        defer_spontaneous: Callable[[], bool] | None = None,
     ) -> None:
         self._bus = bus
         self._state = state
@@ -77,6 +78,7 @@ class BehaviorManager:
         self._observation_enabled = observation_enabled
         self._request_comment = request_comment
         self._cancel_comment = cancel_comment
+        self._defer_spontaneous = defer_spontaneous
         self._clock = clock or time.monotonic
         self._pending_application: str | None = None
         self._last_commented_summary = ""
@@ -339,6 +341,8 @@ class BehaviorManager:
             return "observacion_apagada"
         if self._state.is_paused:
             return "en_pausa"
+        if self._defer_spontaneous is not None and self._defer_spontaneous():
+            return "gpu_ocupada"
         if self._state.state is not AppState.IDLE:
             return "estado_no_idle"
         now = self._clock()

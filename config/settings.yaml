@@ -23,6 +23,7 @@ llm:
   health_check_interval_seconds: 15
   startup_wait_seconds: 120
   retry_interval_seconds: 1
+  game_cpu_fallback: true
 
 voice:
   enabled: true

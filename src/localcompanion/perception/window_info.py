@@ -68,6 +68,44 @@ def usable_rect(rect: Rect | None, *, min_side: int = _MIN_WINDOW_SIDE) -> Rect 
     return rect
 
 
+def list_visible_windows() -> list[WindowInfo]:
+    """Ventanas visibles con título, ejecutable y rectángulo. Vacía si falla."""
+    user32 = ctypes.windll.user32
+    found: list[WindowInfo] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _collect(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buffer = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buffer, length + 1)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        rect = _window_rect(int(hwnd))
+        if usable_rect(rect) is None:
+            return True
+        found.append(
+            WindowInfo(
+                title=buffer.value,
+                executable=_executable_for_pid(int(pid.value)),
+                pid=int(pid.value),
+                hwnd=int(hwnd),
+                rect=rect,
+            )
+        )
+        return True
+
+    try:
+        user32.EnumWindows(_collect, 0)
+    except Exception:
+        logger.debug("No se pudieron enumerar las ventanas visibles", exc_info=True)
+        return []
+    return found
+
+
 def own_window_rects() -> list[Rect]:
     """Rectángulos en píxeles físicos de las ventanas visibles de este proceso."""
     user32 = ctypes.windll.user32
@@ -123,7 +161,6 @@ def _window_rect(hwnd: int) -> Rect | None:
 
 def _read_foreground() -> WindowInfo:
     user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
     hwnd = user32.GetForegroundWindow()
     if not hwnd:
         return WindowInfo(title="", executable="")
@@ -132,20 +169,28 @@ def _read_foreground() -> WindowInfo:
     user32.GetWindowTextW(hwnd, buffer, length + 1)
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    executable = ""
-    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-    if handle:
-        try:
-            size = wintypes.DWORD(32768)
-            path_buffer = ctypes.create_unicode_buffer(size.value)
-            if kernel32.QueryFullProcessImageNameW(handle, 0, path_buffer, ctypes.byref(size)):
-                executable = path_buffer.value
-        finally:
-            kernel32.CloseHandle(handle)
     return WindowInfo(
         title=buffer.value,
-        executable=executable,
+        executable=_executable_for_pid(int(pid.value)),
         pid=int(pid.value),
         hwnd=int(hwnd),
         rect=_window_rect(int(hwnd)),
     )
+
+
+def _executable_for_pid(pid: int) -> str:
+    if pid <= 0:
+        return ""
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(32768)
+        path_buffer = ctypes.create_unicode_buffer(size.value)
+        if kernel32.QueryFullProcessImageNameW(handle, 0, path_buffer, ctypes.byref(size)):
+            return path_buffer.value
+    finally:
+        kernel32.CloseHandle(handle)
+    return ""
+

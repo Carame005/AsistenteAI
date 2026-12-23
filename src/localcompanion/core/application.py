@@ -7,8 +7,10 @@ import logging
 from pathlib import Path
 
 from localcompanion.ai.conversation_manager import ConversationManager
+from localcompanion.ai.gpu_fallback import GPU_LAYERS, GpuFallback, fallback_port
 from localcompanion.ai.llm_client import LLMClient
 from localcompanion.ai.llm_factory import create_llm_client
+from localcompanion.ai.llm_server import restart_server
 from localcompanion.ai.prompt_manager import PromptManager
 from localcompanion.ai.user_profile import load_owner_profile
 from localcompanion.avatar.portrait import PortraitReference
@@ -21,6 +23,7 @@ from localcompanion.behavior.behavior_state import (
 from localcompanion.core.config import DEFAULT_CONFIG_PATH, Settings, load_settings
 from localcompanion.core.event_bus import EventBus
 from localcompanion.core.gpu_status import log_gpu_status
+from localcompanion.core.launch_session import SESSION_PATH
 from localcompanion.core.logging_setup import (
     install_asyncio_exception_handler,
     setup_logging,
@@ -105,7 +108,9 @@ class Application:
         self.identity: IdentityStore | None = None
         self.discord: DiscordTextBot | None = None
         self.behavior: BehaviorManager | None = None
+        self.gpu_fallback: GpuFallback | None = None
         self.startup_notices: list[str] = []
+        self._server_lock = asyncio.Lock()
         self._llm_client = llm_client
         self._tts_engine = tts_engine
         self._audio_player = audio_player
@@ -373,6 +378,20 @@ class Application:
             self.startup_notices.append("La observación de pantalla no está disponible.")
             self.screen_watcher = None
         conversation = self.conversation
+        if (
+            self._llm_client is None
+            and self.settings.llm.game_cpu_fallback
+            and conversation is not None
+        ):
+            root = writable_root()
+            self.gpu_fallback = GpuFallback(
+                root,
+                port=fallback_port(self.settings.llm.base_url),
+                api_key_env=self.settings.llm.api_key_env,
+                session_path=root / SESSION_PATH,
+                contexts_dir=resource_path(str(self.settings.perception.contexts_dir)),
+                busy=lambda: conversation.busy,
+            )
         self.behavior = BehaviorManager(
             self.bus,
             self.state,
@@ -384,6 +403,9 @@ class Application:
             ),
             request_comment=conversation.request_spontaneous,
             cancel_comment=conversation.cancel_spontaneous,
+            defer_spontaneous=(
+                None if self.gpu_fallback is None else self.gpu_fallback.comments_deferred
+            ),
         )
         self.behavior.start()
         self.scheduler.every(
@@ -398,6 +420,13 @@ class Application:
             self._log_runtime_metrics,
             run_when_paused=True,
         )
+        if self.gpu_fallback is not None:
+            self.scheduler.every(
+                "gpu-fallback",
+                self.gpu_fallback.sample_seconds,
+                self.gpu_fallback.tick,
+                run_when_paused=True,
+            )
         if self.identity is not None and self.bus is not None and self.conversation is not None:
             try:
                 self.discord = DiscordTextBot(
@@ -530,6 +559,15 @@ class Application:
                 except Exception:
                     logger.exception("Error al cerrar Discord")
 
+            if self.gpu_fallback is not None:
+                try:
+                    async with asyncio.timeout(90.0):
+                        await self.gpu_fallback.restore_gpu()
+                except TimeoutError:
+                    logger.error("Timeout al devolver el modelo a la GPU")
+                except Exception:
+                    logger.exception("Error al devolver el modelo a la GPU")
+
             if self.conversation is not None:
                 try:
                     async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS):
@@ -608,6 +646,29 @@ class Application:
             logger.debug("Métricas ram_mb=%.1f", rss_mb)
         server_log = writable_root() / "logs" / "llm" / "llama-server.log"
         await asyncio.to_thread(log_gpu_status, server_log)
+
+    @property
+    def gpu_layers(self) -> str:
+        if self.gpu_fallback is None:
+            return GPU_LAYERS
+        return self.gpu_fallback.gpu_layers
+
+    async def restart_llm_server(self, model: Path) -> None:
+        """Reinicia el servidor propio conservando si las capas están en CPU."""
+        settings = self.settings
+        if settings is None:
+            raise RuntimeError("La configuración no está cargada.")
+        root = writable_root()
+        async with self._server_lock:
+            await asyncio.to_thread(
+                restart_server,
+                root,
+                model,
+                port=fallback_port(settings.llm.base_url),
+                api_key_env=settings.llm.api_key_env,
+                session_path=root / SESSION_PATH,
+                gpu_layers=self.gpu_layers,
+            )
 
     def _is_paused(self) -> bool:
         return self.state is not None and self.state.is_paused

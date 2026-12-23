@@ -7,6 +7,7 @@ import logging
 import os
 import socket
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 CREATE_NEW_CONSOLE = 0x00000010
 _server_console: subprocess.Popen[bytes] | None = None
 PORT_FREE_SECONDS = 30
+_RESTART_LOCK = threading.Lock()
 
 
 class ModelSwitchError(RuntimeError):
@@ -146,6 +148,7 @@ def start_server(
     port: int,
     api_key: str,
     session_path: Path,
+    gpu_layers: str = "auto",
 ) -> int:
     script = root / "server" / "start-llm.ps1"
     if not script.is_file():
@@ -157,6 +160,7 @@ def start_server(
     env["LOCALCOMPANION_MODEL"] = str(model)
     env["LOCALCOMPANION_LLM_API_KEY"] = api_key
     env["LOCALCOMPANION_LLM_PORT"] = str(port)
+    env["LOCALCOMPANION_GPU_LAYERS"] = gpu_layers if gpu_layers in {"auto", "0"} else "auto"
     global _server_console
     process = subprocess.Popen(
         [
@@ -179,7 +183,7 @@ def start_server(
             LaunchSession(llm_console_pid=process.pid, app_console_pid=session.app_console_pid),
             session_path,
         )
-    logger.info("Servidor del modelo reiniciado puerto=%s", port)
+    logger.info("Servidor del modelo reiniciado puerto=%s capas=%s", port, gpu_layers)
     return process.pid
 
 
@@ -190,11 +194,20 @@ def restart_server(
     port: int,
     api_key_env: str,
     session_path: Path,
+    gpu_layers: str = "auto",
 ) -> None:
     if not model.is_file():
         raise ModelSwitchError("Ese modelo no está descargado.")
     api_key = read_api_key(root, api_key_env)
     if not api_key:
         raise ModelSwitchError("Falta la clave local del modelo.")
-    stop_owned_server(port, session_path=session_path)
-    start_server(root, model, port=port, api_key=api_key, session_path=session_path)
+    with _RESTART_LOCK:
+        stop_owned_server(port, session_path=session_path)
+        start_server(
+            root,
+            model,
+            port=port,
+            api_key=api_key,
+            session_path=session_path,
+            gpu_layers=gpu_layers,
+        )

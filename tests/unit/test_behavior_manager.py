@@ -486,3 +486,43 @@ async def test_reply_resets_backoff() -> None:
     finally:
         manager.close()
         await bus.close()
+
+
+async def test_spontaneous_comment_waits_while_gpu_is_busy() -> None:
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    conversation = FakeConversation()
+    manager = BehaviorManager(
+        bus,
+        state,
+        BehaviorSettings(
+            autonomous_actions_enabled=True,
+            global_cooldown_seconds=0,
+            event_cooldown_seconds=0,
+            user_activity_grace_seconds=0,
+            periodic_comment_seconds=0,
+            idle_initiative_seconds=0,
+        ),
+        initiative_enabled=True,
+        observation_enabled=lambda: True,
+        request_comment=conversation.request_spontaneous,
+        cancel_comment=conversation.cancel_spontaneous,
+        defer_spontaneous=lambda: True,
+    )
+    manager.start()
+    rejected: list[AutonomousActionRejected] = []
+
+    async def on_rejected(event: BaseEvent) -> None:
+        assert isinstance(event, AutonomousActionRejected)
+        rejected.append(event)
+
+    bus.subscribe(EventType.AUTONOMOUS_ACTION_REJECTED, on_rejected)
+    try:
+        await _screen(bus, "Aplicación: PetitPlanet.exe | Texto: partida", "PetitPlanet.exe")
+        assert conversation.calls == []
+        assert rejected and rejected[0].reason == "gpu_ocupada"
+    finally:
+        manager.close()
+        await bus.close()

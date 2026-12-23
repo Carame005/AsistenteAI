@@ -47,6 +47,7 @@ class LLMSettings(_Section):
     health_check_interval_seconds: float = Field(default=15, gt=0)
     startup_wait_seconds: float = Field(default=120, gt=0)
     retry_interval_seconds: float = Field(default=1, gt=0)
+    game_cpu_fallback: bool = True
 
 
 class VoiceSettings(_Section):
