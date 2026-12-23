@@ -14,6 +14,7 @@ from localcompanion.core.events import (
     EventType,
     SpeechMouthChanged,
     TTSCompleted,
+    TTSSentenceStarted,
     TTSStarted,
 )
 from localcompanion.personality.emotion import Emotion
@@ -88,7 +89,7 @@ async def test_emotion_changes_talking_and_decays() -> None:
     async def on_expression(event: BaseEvent) -> None:
         assert isinstance(event, AvatarExpressionChanged)
         seen.append((event.emotion, event.talking))
-        if event.emotion == "happy" and not event.talking and ("sad", False) in seen:
+        if event.emotion == "happy" and not event.talking and ("sad", True) in seen:
             decayed.set()
 
     bus.subscribe(EventType.AVATAR_EXPRESSION_CHANGED, on_expression)
@@ -108,7 +109,7 @@ async def test_emotion_changes_talking_and_decays() -> None:
         async with asyncio.timeout(1):
             await decayed.wait()
         assert ("happy", True) in seen
-        assert ("sad", True) in seen or ("sad", False) in seen
+        assert ("sad", True) in seen
         assert manager.emotion is Emotion.HAPPY
         assert manager.talking is False
         assert manager.mouth is False
@@ -157,6 +158,31 @@ async def test_avatar_state_separates_mouth_and_speaking() -> None:
         assert manager.speaking is False
         assert manager.mouth is False
         assert seen[-1] == ("happy", False, False, False)
+    finally:
+        await manager.close()
+        await bus.close()
+
+
+async def test_idle_returns_to_happy_when_speech_ends() -> None:
+    bus = EventBus()
+    bus.start()
+    manager = EmotionManager(
+        bus,
+        decay_seconds=30,
+        talking_hold_ms=20,
+        voice_drives_talking=lambda: True,
+    )
+    manager.start()
+    try:
+        await bus.publish(TTSStarted(source="test", request_id="1"))
+        await bus.publish(TTSSentenceStarted(source="test", request_id="1", emotion="mischievous"))
+        await bus._queue.join()
+        assert manager.emotion is Emotion.MISCHIEVOUS
+        await bus.publish(TTSCompleted(source="test", request_id="1"))
+        await bus._queue.join()
+        assert manager.emotion is Emotion.HAPPY
+        assert manager.speaking is False
+        assert manager.talking is False
     finally:
         await manager.close()
         await bus.close()

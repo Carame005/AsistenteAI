@@ -302,9 +302,9 @@ class VoiceManager:
     async def _play_sentence(self, item: _ReadyAudio) -> None:
         if item.generation != self._generation:
             return
-        if not self._playback_allowed():
-            logger.info("Frase descartada: la ventana activa cambió")
-            await self.cancel(reason="stale_window")
+        if not self._speaking and not await self._wait_until_playback_allowed(item.generation):
+            return
+        if item.generation != self._generation:
             return
         request_id = self._request_id or "voice"
         try:
@@ -325,6 +325,18 @@ class VoiceManager:
             logger.exception("Fallo al reproducir la voz")
             await self._report(exc)
             await self.cancel(reason="engine_error")
+
+    async def _wait_until_playback_allowed(self, generation: int) -> bool:
+        """Espera a poder empezar. Un comentario ya empezado no se corta aquí."""
+        warned = False
+        while generation == self._generation and not self._closed:
+            if self._playback_allowed():
+                return True
+            if not warned:
+                logger.info("La voz espera: la ventana activa cambió durante el comentario")
+                warned = True
+            await asyncio.sleep(0.05)
+        return False
 
     def _on_level(self, rms: float) -> None:
         changed = self._mouth.update(rms, time.monotonic())

@@ -177,6 +177,52 @@ async def test_new_response_cancels_previous_speech() -> None:
         await bus.close()
 
 
+async def test_window_change_does_not_cut_speech_already_started() -> None:
+    engine = FakeTTS()
+    player = FakePlayer()
+    player.gate.clear()
+    bus = EventBus()
+    bus.start()
+    state = StateManager(bus)
+    await state.set_state(AppState.IDLE)
+    allowed = {"ok": True}
+    manager = VoiceManager(
+        bus,
+        state,
+        engine,
+        player,  # type: ignore[arg-type]
+        enabled=True,
+        active_voice_id="demo",
+        speech_rate=1.0,
+        playback_allowed=lambda: allowed["ok"],
+    )
+    manager.start()
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.TTS_COMPLETED, on_done)
+    try:
+        await bus.publish(AIResponseStarted(source="test", request_id="r1"))
+        await bus.publish(AIResponseDelta(source="test", request_id="r1", text="Hola. "))
+        await bus.publish(AIResponseDelta(source="test", request_id="r1", text="Qué tal."))
+        await bus.publish(
+            AIResponseCompleted(source="test", request_id="r1", text="Hola. Qué tal.")
+        )
+        async with asyncio.timeout(1):
+            await player.started.wait()
+        allowed["ok"] = False
+        player.gate.set()
+        async with asyncio.timeout(1):
+            await done.wait()
+        assert player.played == 2
+        assert player.cancelled is False
+    finally:
+        await manager.close()
+        await bus.close()
+
+
 async def test_stale_window_blocks_playback() -> None:
     engine = FakeTTS()
     player = FakePlayer()

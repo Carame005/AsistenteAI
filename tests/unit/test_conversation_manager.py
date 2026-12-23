@@ -812,6 +812,60 @@ async def test_spontaneous_comment_keeps_going_when_chat_is_focused() -> None:
         await bus.close()
 
 
+async def test_speech_guard_ends_when_spontaneous_turn_finishes() -> None:
+    snapshot = ObservationSnapshot(
+        application="Hades.exe",
+        title="Hades",
+        executable="C:/Games/Hades.exe",
+        pid=10,
+        ocr_text="HP 12",
+        summary="Aplicación activa: Hades.exe | Título: Hades | Texto: HP 12",
+        context=AppContext(
+            process="Hades.exe",
+            kind="game",
+            sheet="",
+            attention="Ignora menús estáticos o bordes del HUD.",
+        ),
+        captured_at=1.0,
+    )
+
+    class SwitchingWindows(WindowReader):
+        def __init__(self) -> None:
+            self.window = WindowInfo("Hades", "C:/Games/Hades.exe", pid=10)
+
+        def read(self) -> WindowInfo:
+            return self.window
+
+    windows = SwitchingWindows()
+
+    async def refresh() -> ObservationSnapshot:
+        return snapshot
+
+    client = FakeLLMClient(["[happy] Esa sala pica"])
+    bus, _state, manager = await _ready(client)
+    manager.set_observation(
+        refresh_observation=refresh,
+        window_reader=windows,
+        observation_enabled=lambda: True,
+        observation_max_tokens=64,
+    )
+    done = asyncio.Event()
+
+    async def on_done(event: BaseEvent) -> None:
+        done.set()
+
+    bus.subscribe(EventType.AI_RESPONSE_COMPLETED, on_done)
+    try:
+        assert manager.request_spontaneous("COMMENT", "sala")
+        async with asyncio.timeout(2):
+            await done.wait()
+        windows.window = WindowInfo("YouTube", "C:/Apps/chrome.exe", pid=22)
+        assert manager.speech_allowed()
+    finally:
+        await manager.close()
+        await bus.close()
+
+
 async def test_desktop_message_keeps_default_origin_on_the_reply() -> None:
     client = FakeLLMClient(["[happy] Hola"])
     bus, _state, manager = await _ready(client)

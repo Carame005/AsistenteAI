@@ -95,12 +95,9 @@ class EmotionManager:
             return
         if event.cancelled:
             self.speaking = False
-            if not self._voice_drives_talking():
-                self.talking = False
-                self.mouth = False
-                await self._publish()
-            else:
-                await self._publish()
+            self.talking = False
+            self.mouth = False
+            await self._return_to_idle()
             return
         if event.emotion and not self._voice_drives_talking():
             await self._set_emotion(event.emotion)
@@ -143,12 +140,9 @@ class EmotionManager:
         if not self._voice_drives_talking() or not isinstance(event, TTSCompleted):
             return
         self.speaking = False
-        if self.talking or self.mouth:
-            self.talking = False
-            self.mouth = False
-        await self._publish()
-        if not event.cancelled:
-            self._restart_decay()
+        self.talking = False
+        self.mouth = False
+        await self._return_to_idle()
 
     async def _set_emotion(self, value: str) -> None:
         try:
@@ -171,6 +165,13 @@ class EmotionManager:
         self.talking = False
         self.mouth = False
         self.speaking = False
+        await self._return_to_idle()
+
+    async def _return_to_idle(self) -> None:
+        """En reposo el avatar vuelve a happy, la expresión por defecto."""
+        if self.emotion is not DEFAULT_EMOTION:
+            logger.debug("Emoción vuelve a happy")
+            self.emotion = DEFAULT_EMOTION
         await self._publish()
 
     def _restart_decay(self) -> None:
